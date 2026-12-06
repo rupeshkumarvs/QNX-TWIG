@@ -834,7 +834,7 @@ Sarvam and Flagsmith paths were not re-checked in the latest pass. Commands:
 | Scenarios A–K | **on QNX 8.0 (VM): 11 PASS, 0 FAIL, 1 INCONCLUSIVE** (E: the heavy tail stayed inside the miss budget; K passed on re-run after the fix). **12/12 PASS on linux-sim** in the committed run |
 | Scenario T (kernel-trace root cause) | **on QNX 8.0 (VM): PASS**, re-judged on the host after a parser fix (FAIL as run); confirmed by an independent count. Not run on aarch64le or hardware. INCONCLUSIVE on linux-sim by design |
 | Guardrail and analyser statistics | validated by Monte-Carlo against ground truth (SIMULATION) |
-| Host tests | 273/273 pass (157 core tests, including 10 for the CI gate, 13 for the kernel-trace parser, 5 for the Cast, 2 for the pages and 1 that keeps these counts true, plus 115 Exchange tests), with resource warnings as errors |
+| Host tests | 273/273 pass (158 core tests, including 10 for the CI gate, 13 for the kernel-trace parser, 5 for the Cast, 2 for the pages and 1 that keeps these counts true, plus 115 Exchange tests), with resource warnings as errors |
 | CI gate and GitHub Action | **verified in CI**: committed QNX evidence passes `--require-platform qnx`, linux-sim evidence fails it. Upload of the SARIF to GitHub code scanning not tested |
 | TWIG Exchange | **verified on host** with linux-sim evidence; browser-checked; Gist transport against a mock only |
 | Live Sarvam and Flagsmith | not re-checked in the latest pass |
