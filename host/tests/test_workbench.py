@@ -542,3 +542,47 @@ def test_portability_and_faults_are_console_views_behind_sign_in():
     st, f = api.handle("GET", "/api/deck/faults", {}, {}, user)
     assert st == 200 and f["supervisor"]["verdict"] == "PASS" and "fusion_overrun" in f["catalog"]
     assert api.handle("GET", "/api/deck/faults", {}, {}, None)[0] == 401
+
+
+def test_voice_catalog_engines_and_agent_never_fake_a_missing_model(tmp_path, monkeypatch):
+    from twig import voice
+    monkeypatch.setattr(voice, "MODELS", str(tmp_path / "m"))
+    cat = {m["id"]: m for m in voice.catalog()}
+    assert "whisper-large-v3-turbo-ct2" in cat and cat["whisper-tiny-q5_1-cpp"]["engine"] == "whisper.cpp" and len(voice.WHISPER_LANGS) >= 99
+    assert cat["kokoro-82m"]["adapter"] is False                       # downloadable, but no adapter: said so
+    assert voice.installed() == {}
+    assert "blocked" in voice.transcribe(b"RIFF....")                  # no model installed -> blocked, not a made-up transcript
+    assert "blocked" in voice.synthesize("hello", "en")
+    with pytest.raises(KeyError):
+        voice.find("not-a-model")
+    with pytest.raises(ValueError):
+        voice.transcribe(b"x" * (11 * 1024 * 1024))
+    assert voice.remove("../../etc") is False
+    # typed turn: the same assistant as typing, journalled without audio; other languages are answered in English and say so
+    from twig.system import System
+    monkeypatch.setenv("TWIG_HOME", str(tmp_path)); monkeypatch.setenv("TWIG_DB", str(tmp_path / "t.db"))
+    S = System()
+    user = S.identity.user(S.identity.add_user("ana", ["approver"]))
+    r = voice.turn(S, user, text="what is the status of the runs", lang="en", speak=False)
+    assert r["heard"]["engine"] == "typed" and r["reply"]["say"] and r["note"] is None
+    r = voice.turn(S, user, text="bonjour", lang="fr", speak=True)    # French: no lexicon, no installed voice -> English answer, said so, no audio invented
+    assert r["assistant_lang"] == "en" and "fr" in r["note"] and "speech" not in r
+    assert voice.turn(S, user, audio=b"RIFFxxxx")["stage"] == "speech-to-text"
+    ev = [e for e in S.journal.tail(50) if e.get("kind") == "voice_turn"] if hasattr(S.journal, "tail") else []
+    assert all(e.get("audio_stored") is False for e in ev)
+
+
+def test_voice_api_routes_are_behind_sign_in(tmp_path, monkeypatch):
+    from twig import voice
+    from twig.server import Api
+    monkeypatch.setattr(voice, "MODELS", str(tmp_path / "m"))
+    api = Api(type("S", (), {"engine": None, "identity": type("I", (), {"can": lambda s, u, p: True})()})())
+    assert api.handle("GET", "/api/voice/status", {}, {}, None)[0] == 401
+    user = {"name": "t", "scopes": [], "perms": []}
+    st, r = api.handle("GET", "/api/voice/status", {}, {}, user)
+    assert st == 200 and len(r["stt_languages"]) >= 99 and r["installed"] == {}
+    st, r = api.handle("GET", "/api/voice/models", {}, {"kind": "stt"}, user)
+    assert st == 200 and r["total"] >= 12
+    st, r = api.handle("POST", "/api/voice/speak", {}, {"text": "hello", "lang": "en"}, user)
+    assert st == 409 and "no installed voice" in r["blocked"]
+    assert api.handle("POST", "/api/voice/turn", {}, {"audio_b64": "!!notbase64"}, user)[0] == 400

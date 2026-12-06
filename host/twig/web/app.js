@@ -7,7 +7,7 @@ import { field, ticker, tickerSet } from './viz.js';
 import { startMotion, calm, live, valueOf } from './motion.js';
 import { $, h } from './dom.js';
 import { token, forget, whoIs, toLogin, contrast, setContrast, initContrast } from './session.js';
-import { deckView, portView, faultsView } from './workbench.js';
+import { deckView, portView, faultsView, voiceView } from './workbench.js';
 const state = { token: token(), me: null, run: null, es: null, pendingConfirm: null };
 const L = { // spoken / shown phrases, per language
   'en-IN': { succeeded: 'Done.', failed: 'It failed.', waiting_approval: 'Waiting for your approval.', running: 'Working on it.',
@@ -51,7 +51,7 @@ async function refreshHealth() {
 // Each view has an address (#/cast, #/run/ID), so a refresh, a bookmark or the
 // sign-in page's "next" brings a person back to the same place. Moving between
 // views adds a history entry; the first address on arrival replaces the bare one.
-const ROUTES = { home: 'show-home', exchange: 'show-exchange', cast: 'show-cast', graph: 'show-graph', metrics: 'show-metrics', deck: 'show-deck', port: 'show-port', faults: 'show-faults' };
+const ROUTES = { home: 'show-home', exchange: 'show-exchange', cast: 'show-cast', graph: 'show-graph', metrics: 'show-metrics', deck: 'show-deck', port: 'show-port', faults: 'show-faults', voice: 'show-voice' };
 const here = () => `/console${location.hash}`;
 function address(hash) {
   if (location.hash === hash) return;
@@ -257,6 +257,7 @@ function graphCard(p) {
 $('#show-deck').addEventListener('click', () => { state.run = null; state.voiceRoute = null; nav('show-deck'); $('#view').replaceChildren(deckView()); });
 $('#show-port').addEventListener('click', () => { state.run = null; state.voiceRoute = null; nav('show-port'); $('#view').replaceChildren(portView(api)); });
 $('#show-faults').addEventListener('click', async () => { state.run = null; state.voiceRoute = null; nav('show-faults'); try { $('#view').replaceChildren(await faultsView(api)); } catch (e) { $('#view').replaceChildren(errorCard(e)); } });
+$('#show-voice').addEventListener('click', async () => { state.run = null; state.voiceRoute = null; nav('show-voice'); try { $('#view').replaceChildren(await voiceView(api)); } catch (e) { $('#view').replaceChildren(errorCard(e)); } });
 $('#show-graph').addEventListener('click', async () => { state.run = null; state.voiceRoute = null; nav('show-graph'); try { render({ components: [{ type: 'graph', props: { ...(await api('/api/graph')), focus: null } }] }); } catch (e) { $('#view').replaceChildren(errorCard(e)); } });
 // Metrics: from the journal, re-read every 15 s while the view is open; a
 // changed figure counts to its new value, nothing else moves.
@@ -373,6 +374,7 @@ async function homeData() {
     'show-graph': [m ? m.kg.facts_current : '—', 'currently valid facts'],
     'show-deck': [fm('flightdeck') ? fm('flightdeck').facts.sources : '—', 'replay sources · explain a deadline miss'],
     'show-port': [fm('portability') ? fm('portability').facts.rules : '—', 'QNX portability rules'],
+    'show-voice': [fm('voice') ? fm('voice').facts.languages : '—', 'languages heard · open Hugging Face models'],
     'show-faults': [fm('faults') ? fm('faults').facts.faults : '—', 'deterministic faults · model-checked supervisor'],
     'show-metrics': [m ? m.journal.n : '—', 'journal events, from the record'],
   };
@@ -405,7 +407,7 @@ async function home() {
   const doors = h('div', { class: 'doors' },
     door('show-exchange', 'TWIG Exchange'), door('show-cast', 'Cast'), door('show-approvals', 'Approvals'),
     ...(state.me.capabilities['ui.graph'] ? [door('show-graph', 'Knowledge graph')] : []),
-    door('show-deck', 'Flight Deck'), door('show-port', 'Portability'), door('show-faults', 'Faults'),
+    door('show-deck', 'Flight Deck'), door('show-port', 'Portability'), door('show-faults', 'Faults'), door('show-voice', 'Voice agent'),
     door('show-metrics', 'Metrics'));
   $('#view').replaceChildren(hero, doors);
   field(stage.querySelector('canvas'));

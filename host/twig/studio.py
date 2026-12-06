@@ -5,7 +5,7 @@ import argparse, gzip, json, os, pathlib, sys
 from . import deck, portability, ipc, contract as ctr, schedmodel, faults, vehicle, provenance, kev, build as bld, buildfile, spine, investigate, whatif as wif, dossier as dos, doctor as doc, explain as exp
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-COMMANDS = ("deck", "port", "ipc", "contract", "sched", "faults", "prov", "check-supervisor", "build", "image", "run", "whatif", "dossier", "doctor", "explain")
+COMMANDS = ("deck", "port", "ipc", "contract", "sched", "faults", "prov", "check-supervisor", "build", "image", "run", "whatif", "dossier", "doctor", "explain", "voice")
 
 
 def evidence_sources() -> list[dict]:
@@ -247,6 +247,48 @@ def main(c: str, rest: list[str]) -> int:
         else:
             sys.stdout.write(text)
         return r["exit_code"]
+    if c == "voice":
+        from . import voice as vc
+        p = _p("voice")
+        p.add_argument("action", choices=["status", "models", "pull", "rm", "say", "listen"])
+        p.add_argument("arg", nargs="?")
+        p.add_argument("--lang"), p.add_argument("--kind", choices=["stt", "tts", "lid"]), p.add_argument("--accept-license", action="store_true")
+        p.add_argument("-o", "--out")
+        o = p.parse_args(rest)
+        if o.action == "status":
+            _out(vc.status())
+        elif o.action == "models":
+            inst = vc.installed()
+            rows = [m for m in vc.catalog(online=True) if (not o.kind or m["kind"] == o.kind) and (not o.lang or m.get("lang") in (o.lang, "multi"))]
+            for m in rows:
+                print(f"{'*' if m['id'] in inst else ' '} {m['id']:34s} {m['kind']:4s} {m['engine']:15s} {m.get('lang',''):6s} {m.get('note','') or m.get('quality','')}")
+            print(f"\n{len(rows)} models ({len(inst)} installed, marked *). Whisper: {len(vc.WHISPER_LANGS)} languages. Pull one: twig voice pull <id>")
+        elif o.action == "pull":
+            if not o.arg:
+                raise SystemExit("usage: twig voice pull <model-id>")
+            def prog(f, d, t):
+                sys.stderr.write(f"\r{f}: {d >> 20} / {(t or 0) >> 20} MB   ")
+            try:
+                r = vc.pull(o.arg, o.accept_license, prog)
+            except (PermissionError, KeyError, OSError) as e:
+                print(f"\n{e}", file=sys.stderr)
+                return 1
+            print(f"\npulled {r['id']} from {r['repo']} (licence {r['license_checked']}, revision {str(r['revision'])[:10]}): {len(r['files'])} files verified against the hub's SHA-256")
+        elif o.action == "rm":
+            print("removed" if o.arg and vc.remove(o.arg) else "not installed")
+        elif o.action == "say":
+            r = vc.synthesize(o.arg or "", o.lang or "en")
+            if r.get("blocked"):
+                print(r["blocked"], file=sys.stderr)
+                return 1
+            import base64
+            open(o.out or "say.wav", "wb").write(base64.b64decode(r["audio_b64"]))
+            print(f"wrote {o.out or 'say.wav'} ({r['audio_s']} s of audio, {r['engine']} voice {r['voice']}, {r['seconds']} s to synthesise)")
+        else:
+            r = vc.transcribe(open(o.arg, "rb").read(), o.lang)
+            _out(r)
+            return 1 if r.get("blocked") else 0
+        return 0
     if c == "doctor":
         res = doc.checks()
         _out({"checks": res, **doc.summary(res)})

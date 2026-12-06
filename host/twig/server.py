@@ -52,7 +52,7 @@ def modules() -> dict:
         {"title": "Knowledge graph", "blurb": "The facts that are currently valid, filed from the ledgers the target signed."},
         {"title": "Metrics", "blurb": "Task completion, policy denials and tool use, counted from the journal."},
     ]
-    from . import explain
+    from . import explain, voice
     return {"console": console, "modules": [
         {"id": "explain", "title": "Explain a deadline miss", "blurb": "The one feature: why was the deadline missed, from trace evidence, with a model-checked fix. Same result as " + ", ".join(explain.FORMATS) + " (twig explain).", "facts": {"formats": list(explain.FORMATS)}},
         {"id": "flightdeck", "title": "Flight Deck", "href": "/flightdeck", "nav": True,
@@ -60,6 +60,8 @@ def modules() -> dict:
          "facts": {"sources": len(src), "by_provenance": by}},
         {"id": "portability", "title": "Portability Doctor", "blurb": f"{len(portability.RULES)} QNX portability and real-time rules, preprocessor-aware (twig port).",
          "facts": {"rules": len(portability.RULES)}},
+        {"id": "voice", "title": "Voice agent", "blurb": f"Speech in, the same assistant, speech out, from open Hugging Face models: {len(voice.WHISPER_LANGS)} languages recognised, Piper voices for ~40 (twig voice).",
+         "facts": {"languages": len(voice.WHISPER_LANGS), "stt_models": len(voice.STT) + len(voice.STT_CPP)}},
         {"id": "faults", "title": "Fault laboratory", "blurb": f"{len(faults.CATALOG)} deterministic faults and a model-checked safety supervisor (twig faults).", "facts": {"faults": len(faults.CATALOG)}},
     ]}
 
@@ -89,6 +91,8 @@ class Api:
             return 401, {"error": "sign in with a token from `twig user add`"}
         self.presence[user["name"]] = time.time()
         can = lambda p: S.identity.can(user, p)  # noqa: E731
+        if path.startswith("/api/voice/"):
+            return self._voice(method, path[len("/api/voice/"):], query, body, user)
         if path == "/api/deck/port" and method == "POST":
             from . import portability
             text = str(body.get("text", ""))
@@ -249,6 +253,32 @@ class Api:
             except GeoError as e:
                 return 422, {"error": str(e)}
         return 405 if path == "/api/geo" else 404, {"error": "no such endpoint"}
+
+    def _voice(self, method, sub, query, body, user):
+        """Voice agent. Models are pulled from the CLI (`twig voice pull`), never from the web; audio is never stored."""
+        import base64
+        from . import voice
+        try:
+            if method == "GET" and sub == "status":
+                return 200, voice.status()
+            if method == "GET" and sub == "models":
+                inst = voice.installed()
+                rows = [{k: m.get(k) for k in ("id", "kind", "engine", "lang", "repo", "note", "quality", "license")} | {"installed": m["id"] in inst}
+                        for m in voice.catalog() if (not query.get("kind") or m["kind"] == query["kind"]) and (not query.get("lang") or m.get("lang") in (query["lang"], "multi"))]
+                return 200, {"models": rows[:400], "total": len(rows)}
+            if method != "POST":
+                return 405, {"error": "method not allowed"}
+            lang = str(body.get("lang") or "")[:8] or None
+            if sub == "speak":
+                r = voice.synthesize(scrub(str(body.get("text", ""))), lang or "en")
+                return (200 if not r.get("blocked") else 409), r
+            if sub == "turn":
+                audio = base64.b64decode(body["audio_b64"], validate=True) if body.get("audio_b64") else None
+                r = voice.turn(self.sys, user, audio, scrub(str(body.get("text", ""))) if not audio else None, lang, speak=body.get("speak", True) is not False)
+                return (200 if not r.get("blocked") else 409), r
+        except (ValueError, KeyError) as e:
+            return 400, {"error": str(e)}
+        return 404, {"error": "no such endpoint"}
 
     _fault_check = None
 
@@ -457,7 +487,7 @@ def make_handler(api: Api):
             if method == "POST":
                 n = int(self.headers.get("Content-Length") or 0)
                 # Capsule imports may be up to capsule.MAX_BYTES (as JSON text, escaped); all else 64 KiB.
-                limit = 3 * 1024 * 1024 if u.path == "/api/exchange/import" else 65536
+                limit = 3 * 1024 * 1024 if u.path == "/api/exchange/import" else 9 * 1024 * 1024 if u.path == "/api/voice/turn" else 65536
                 if n > limit:
                     return self._send(413, {"error": "body too large"})
                 try:

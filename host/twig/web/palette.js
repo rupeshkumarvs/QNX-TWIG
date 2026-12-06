@@ -49,7 +49,7 @@ async function open() {
   const go = (id) => () => { const b = X.$(`#${id}`); if (b && !b.hidden) b.click(); };
   const items = [
     ...[['show-home', 'Home'], ['show-exchange', 'Exchange'], ['show-cast', 'Cast — who did what'], ['show-approvals', 'Approvals'],
-      ['show-graph', 'Knowledge graph'], ['show-deck', 'Flight Deck'], ['show-port', 'Portability Doctor'], ['show-faults', 'Fault laboratory'], ['show-metrics', 'Metrics']].filter(([id]) => { const b = X.$(`#${id}`); return b && !b.hidden; })
+      ['show-graph', 'Knowledge graph'], ['show-deck', 'Flight Deck'], ['show-port', 'Portability Doctor'], ['show-faults', 'Fault laboratory'], ['show-voice', 'Voice agent'], ['show-metrics', 'Metrics']].filter(([id]) => { const b = X.$(`#${id}`); return b && !b.hidden; })
       .map(([id, label]) => ({ group: 'Go to', label, run: go(id) })),
     { group: 'Display', label: X.contrast() === 'more' ? 'Contrast: back to standard' : 'Contrast: high', run: () => X.setContrast(X.contrast() === 'more' ? 'standard' : 'more') },
     ...(can('intent') ? ['is kalman better than ema?', 'why was filter rolled back on car-17?', 'roll out filter=kalman']
