@@ -5,9 +5,9 @@ import html, time
 from . import investigate, spine, whatif
 
 
-def build(path: str) -> str:
-    m, inv, wi = spine.manifest(path), investigate.investigate(path), None
-    if inv["misses"]:
+def build(path: str, inv: dict | None = None, wi: dict | None = None) -> str:
+    m, inv = spine.manifest(path), inv or investigate.investigate(path)
+    if wi is None and inv["misses"]:
         wi = whatif.whatif(path, 0)
     e = html.escape
     rows = []

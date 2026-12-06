@@ -52,7 +52,9 @@ def modules() -> dict:
         {"title": "Knowledge graph", "blurb": "The facts that are currently valid, filed from the ledgers the target signed."},
         {"title": "Metrics", "blurb": "Task completion, policy denials and tool use, counted from the journal."},
     ]
+    from . import explain
     return {"console": console, "modules": [
+        {"id": "explain", "title": "Explain a deadline miss", "blurb": "The one feature: why was the deadline missed, from trace evidence, with a model-checked fix. Same result as " + ", ".join(explain.FORMATS) + " (twig explain).", "facts": {"formats": list(explain.FORMATS)}},
         {"id": "flightdeck", "title": "Flight Deck", "href": "/flightdeck", "nav": True,
          "blurb": f"3D replay of a QNX system with its causal chain. {len(src)} replay sources: " + ", ".join(f"{n} {k}" for k, n in sorted(by.items())) + ".",
          "facts": {"sources": len(src), "by_provenance": by}},
@@ -249,17 +251,20 @@ class Api:
                 return 200, studio.load_source(query.get("source", "model:fusion_overrun"))
             except (KeyError, FileNotFoundError, ValueError) as e:
                 return 404, {"error": str(e)}
-        if sub in ("manifest", "investigate", "events", "whatif", "dossier") and query.get("source", "").startswith("ev:"):
-            from . import dossier, investigate, spine, whatif
+        if sub in ("manifest", "investigate", "events", "whatif", "dossier", "explain") and query.get("source", "").startswith("ev:"):
+            from . import dossier, explain, investigate, spine, whatif
             sid = query["source"]
             if sid not in {x["id"] for x in studio.evidence_sources()}:
                 return 404, {"error": "unknown source"}
             path = str(studio.ROOT / sid[3:])
             try:
                 return 200, {"manifest": spine.manifest, "investigate": investigate.investigate, "events": lambda p: (lambda e: {**e, "events": e["events"][:2000]})(spine.events(p)),
-                              "whatif": lambda p: whatif.whatif(p, int(query.get("miss", 0) or 0)), "dossier": lambda p: {"html": dossier.build(p)}}[sub](path)
+                              "whatif": lambda p: whatif.whatif(p, int(query.get("miss", 0) or 0)), "dossier": lambda p: {"html": dossier.build(p)},
+                              "explain": lambda p: (lambda r, f: {"format": f, "exit_code": r["exit_code"], "body": explain.render(p, r, f)})(explain.explain(p), query.get("format", "text"))}[sub](path)
             except FileNotFoundError as e:
                 return 404, {"error": str(e)}
+            except ValueError as e:
+                return 400, {"error": str(e)}
         return 404, {"error": "no such endpoint"}
 
     def _exchange(self, method, sub, query, body, user, can):

@@ -13,7 +13,7 @@ When the trace cannot place the cycle or covers < 90 % of it, the verdict is INC
 No language model takes part in this module.
 """
 from __future__ import annotations
-import pathlib
+import json, pathlib
 
 from . import kev, ipc, spine
 
@@ -30,6 +30,9 @@ def investigate(path: str) -> dict:
     trp = spine._find(d, "trace.txt.gz", "trace.txt")
     m = spine.manifest(path)
     if not trp:
+        wins = spine._windows(path)
+        if wins and not any(w.get("misses") for w in wins):
+            return {"run_id": m["run_id"], "provenance_class": m["provenance_class"], "verdict": "NO_MISSES", "misses": [], "reason": f"{len(wins)} ledger windows, none with a deadline miss"}
         return {"run_id": m["run_id"], "provenance_class": m["provenance_class"], "verdict": "INCONCLUSIVE", "misses": [],
                 "reason": "no kernel trace in this run: ledger windows show THAT a deadline was missed, not WHY"}
     try:
@@ -42,9 +45,18 @@ def investigate(path: str) -> dict:
     tr = kev.parse(L)
     rec = ipc.reconstruct(L, tr.cps)
     out = []
+    ledger_lines = {}
+    if evp:
+        for n, raw in enumerate(evp.read_text().splitlines(), 1):
+            try:
+                ledger_lines[json.loads(raw).get("seq")] = n
+            except ValueError:
+                pass
     for mi in res["misses"]:
         item = {"app": mi.get("app"), "win": mi.get("win"), "cyc": mi.get("cyc"), "t_s": mi.get("t_s"), "excess_ns": mi.get("excess_ns"),
                 "dur_ns": mi.get("dur_ns"), "budget_ns": mi.get("budget_ns"), "causes": [], "evidence": [], "ledger": mi.get("ledger")}
+        seq = ((mi.get("ledger") or {}).get("window") or {}).get("seq")
+        item["locations"] = ([{"file": evp.name, "line": ledger_lines[seq]}] if seq in ledger_lines else []) + [{"file": trp.name, "line": None}]
         cause = mi.get("cause", {})
         if cause.get("kind") == "undetermined" or "loop" not in mi:
             item.update(verdict="INCONCLUSIVE", reason=cause.get("text", "trace does not place the cycle"))

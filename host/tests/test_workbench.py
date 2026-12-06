@@ -254,7 +254,8 @@ def test_deck_api_requires_a_token_and_serves_replays(tmp_path):
             assert b"Flight Deck" in page and b'href="app.css"' in page      # same stylesheet as the console
         st, mods = get("/api/modules")                                       # public, built from the code on disk
         assert st == 200 and any(m["id"] == "flightdeck" and m["href"] == "/flightdeck" for m in mods["modules"])
-        assert mods["modules"][1]["facts"]["rules"] == len(P.RULES) and len(mods["console"]) == 6
+        by = {m["id"]: m for m in mods["modules"]}
+        assert by["portability"]["facts"]["rules"] == len(P.RULES) and len(mods["console"]) == 6 and mods["modules"][0]["id"] == "explain"
         with urllib.request.urlopen(base + "/") as x:
             assert b"<li><b>Ask" not in x.read()                              # the landing list is not typed into the page
     finally:
@@ -474,3 +475,58 @@ def test_doctor_never_reports_missing_qnx_tools_as_ok(monkeypatch):
     res = {c["check"]: c for c in DOC.checks()}
     assert res["QNX SDP (qcc, QNX_TARGET)"]["status"] == "BLOCKED" and res["mkifs"]["status"] == "MISSING" and res["mkifs"]["fix"]
     assert "mkifs" in DOC.summary(list(res.values()))["blocked_for_qnx"]
+
+
+# ------------------------------------------------ one feature, many formats ---
+import xml.etree.ElementTree as ET  # noqa: E402
+from twig import explain as EXP  # noqa: E402
+
+
+def test_every_format_carries_the_same_finding():
+    r = EXP.explain(str(QNX_T))
+    assert r["exit_code"] == 1 and r["verdict"] == "DIAGNOSED" and r["advice"]["status"] == "MODEL_ONLY_UNVERIFIED"
+    out = {f: EXP.render(str(QNX_T), r, f) for f in EXP.FORMATS}
+    assert all("twigload" in t for f, t in out.items())
+    assert json.loads(out["json"])["run_id"] == r["run_id"]
+    sarif = json.loads(out["sarif"])
+    res = sarif["runs"][0]["results"]
+    assert len(res) == 1 and res[0]["ruleId"] == "TWIG-MISS-PREEMPTION" and res[0]["level"] == "error"
+    loc = res[0]["locations"][0]["physicalLocation"]
+    assert loc["artifactLocation"]["uri"] == "events.jsonl" and loc["region"]["startLine"] >= 1       # a real file and line
+    ts = ET.fromstring(out["junit"])
+    assert ts.get("tests") == "1" and ts.get("failures") == "1" and ts.find("testcase/failure") is not None
+    assert "<script" not in out["html"] and "MODEL_ONLY_UNVERIFIED" in out["md"] and "qnx-qemu" in out["text"]
+    with pytest.raises(ValueError):
+        EXP.render(str(QNX_T), r, "pdf")
+
+
+def test_explain_exit_codes_never_pass_on_missing_evidence(tmp_path):
+    assert EXP.explain(str(ROOT / "docs/evidence/qnx/twigbench-qnx-x86_64-qemu/A"))["exit_code"] == 0      # windows show no miss
+    d = tmp_path / "ledger-only"
+    d.mkdir()
+    shutil.copy(QNX_T / "T/events.jsonl", d)                       # a miss in the ledger, no trace: THAT, not WHY
+    r = EXP.explain(str(d))
+    assert r["exit_code"] == 2 and r["verdict"] == "INCONCLUSIVE"
+    assert ET.fromstring(EXP.render(str(d), r, "junit")).get("errors") == "1"
+
+
+def test_explain_cli_and_api_and_mcp(tmp_path):
+    import subprocess
+    p = subprocess.run([sys.executable, "-m", "twig", "explain", str(QNX_T), "-f", "md"], capture_output=True, text=True, cwd=str(ROOT / "host"))
+    assert p.returncode == 1 and "DIAGNOSED" in p.stdout
+    from twig.ledger import AuditLog
+    from twig.mcp import Server
+    from twig.system import System
+    os.environ["TWIG_HOME"], os.environ["TWIG_DB"] = str(tmp_path), str(tmp_path / "t.db")
+    S = System()
+    try:
+        srv = Server(None, audit=AuditLog(str(tmp_path / "a.jsonl")), system=S)
+        tool, _, write = srv.tools["twig_explain"]
+        assert write is False and tool["annotations"]["readOnlyHint"] is True
+        ok = srv.call("twig_explain", {"source": "ev:docs/evidence/qnx/twigbench-qnx-x86_64-qemu-T/T", "format": "md"})
+        assert not ok.get("isError") and "DIAGNOSED" in json.dumps(ok)
+        bad = srv.call("twig_explain", {"source": "/etc/passwd"})                       # ids only, never paths
+        assert bad.get("isError") or "unknown source" in json.dumps(bad)
+    finally:
+        S.engine.stop()
+        S.store.close()

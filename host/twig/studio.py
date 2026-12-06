@@ -2,10 +2,10 @@
 from __future__ import annotations
 import argparse, gzip, json, os, pathlib, sys
 
-from . import deck, portability, ipc, contract as ctr, schedmodel, faults, vehicle, provenance, kev, build as bld, buildfile, spine, investigate, whatif as wif, dossier as dos, doctor as doc
+from . import deck, portability, ipc, contract as ctr, schedmodel, faults, vehicle, provenance, kev, build as bld, buildfile, spine, investigate, whatif as wif, dossier as dos, doctor as doc, explain as exp
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-COMMANDS = ("deck", "port", "ipc", "contract", "sched", "faults", "prov", "check-supervisor", "build", "image", "run", "whatif", "dossier", "doctor")
+COMMANDS = ("deck", "port", "ipc", "contract", "sched", "faults", "prov", "check-supervisor", "build", "image", "run", "whatif", "dossier", "doctor", "explain")
 
 
 def evidence_sources() -> list[dict]:
@@ -234,6 +234,19 @@ def main(c: str, rest: list[str]) -> int:
         else:
             sys.stdout.write(h)
         return 0
+    if c == "explain":
+        p = _p("explain")
+        p.add_argument("path")
+        p.add_argument("--format", "-f", default="text", choices=exp.FORMATS)
+        p.add_argument("-o", "--out")
+        o = p.parse_args(rest)
+        r = exp.explain(o.path)
+        text = exp.render(o.path, r, o.format)
+        if o.out:
+            open(o.out, "w").write(text)
+        else:
+            sys.stdout.write(text)
+        return r["exit_code"]
     if c == "doctor":
         res = doc.checks()
         _out({"checks": res, **doc.summary(res)})

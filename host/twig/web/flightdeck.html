@@ -29,7 +29,7 @@
   <div class="ctl"><button class="ghost" id="back" title="step back (←)">⏮</button><button id="play" title="Space">Play</button><button class="ghost" id="fwd" title="step forward (→)">⏭</button>
     <label class="sr" for="speed">Speed</label><select id="speed"></select>
     <button class="ghost" id="pmiss">◀ miss</button><button class="ghost" id="nmiss" title="J">miss ▶</button><button class="ghost" id="nroll">rollback ▶</button>
-    <button class="ghost" id="whatif" title="model counterfactual for the selected miss">what-if</button><button class="ghost" id="dossier" title="download a standalone incident report">export dossier</button><button class="ghost" id="cmp" aria-pressed="false">before / after</button><button class="ghost" id="mode2d" aria-pressed="false" title="2D topology fallback">2D</button>
+    <button class="ghost" id="whatif" title="model counterfactual for the selected miss">what-if</button><label class="sr" for="fmt">Export format</label><select id="fmt" title="same explanation, different format"></select><button class="ghost" id="dossier" title="download the explanation in the chosen format">export</button><button class="ghost" id="cmp" aria-pressed="false">before / after</button><button class="ghost" id="mode2d" aria-pressed="false" title="2D topology fallback">2D</button>
     <span id="clock" class="muted small"></span></div>
   <canvas id="tl" aria-label="Timeline: windows, misses, rollbacks"></canvas>
   <p class="rule small">AI <b>proposes</b> · a person <b>approves</b> · the QNX target <b>decides</b> · statistics <b>judge</b></p>

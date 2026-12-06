@@ -241,9 +241,10 @@ function wire() {
       const pre = document.createElement('pre'); pre.textContent = JSON.stringify(r.options ? { observed_cycle_us: r.observed_cycle_us, model_response_us: r.model_response_us, options: r.options, recommended: r.recommended, note: r.note } : r, null, 2); d.append(pre);
     } catch (e) { d.textContent = String(e.message || e); } };
   $('dossier').onclick = async () => {
-    const src = $('source').value; if (!src.startsWith('ev:')) { $('detail').textContent = 'A dossier needs a recorded run (ev:).'; return; }
-    try { const r = await api(`/api/deck/dossier?source=${encodeURIComponent(src)}`); const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([r.html], { type: 'text/html' })); a.download = 'twig-incident-dossier.html'; a.click(); URL.revokeObjectURL(a.href); } catch (e) { $('detail').textContent = String(e.message || e); } };
+    const src = $('source').value, f = $('fmt').value; if (!src.startsWith('ev:')) { $('detail').textContent = 'Export needs a recorded run (ev:).'; return; }
+    const ext = { text: 'txt', json: 'json', md: 'md', html: 'html', sarif: 'sarif', junit: 'xml' }[f] || 'txt';
+    try { const r = await api(`/api/deck/explain?source=${encodeURIComponent(src)}&format=${f}`); const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([r.body], { type: 'text/plain' })); a.download = `twig-explain.${ext}`; a.click(); URL.revokeObjectURL(a.href); } catch (e) { $('detail').textContent = String(e.message || e); } };
   $('cmp').onclick = (e) => { S.compare = !S.compare; e.target.setAttribute('aria-pressed', S.compare); if (S.compare) compare(); };
   $('tl').onclick = (e) => { const r = e.target.getBoundingClientRect(); seek(((e.clientX - r.left) / r.width) * S.tmax); const m = S.doc.markers.filter((x) => x.kind === 'deadline_miss').find((x) => Math.abs(x.t_ms - S.t) < S.tmax / 80); if (m) chain(m); };
   $('filter').oninput = (e) => { const q = e.target.value.toLowerCase(); for (const [n, m] of Object.entries(nodes)) m.visible = !q || n.toLowerCase().includes(q); for (const x of edges) x.ln.visible = !q || x.e.from.toLowerCase().includes(q) || x.e.to.toLowerCase().includes(q); };
@@ -252,7 +253,7 @@ function wire() {
 }
 (async () => {
   themeColours(); initContrast($('contrast')); mountHealth($('health'));
-  mountNav($('topnav'), 'flightdeck');
+  mountNav($('topnav'), 'flightdeck').then((m) => { for (const f of m.modules.find((x) => x.id === 'explain')?.facts.formats || []) { const o = document.createElement('option'); o.value = f; o.textContent = f; $('fmt').append(o); } });
   for (const [k, t] of VIEWS) { const b = document.createElement('button'); b.className = 'ghost'; b.dataset.v = k; b.textContent = `${k} ${t}`; b.setAttribute('aria-pressed', k === S.view); $('views').append(b); }
   for (const v of SPEEDS) { const o = document.createElement('option'); o.value = v; o.textContent = `${v}×`; o.selected = v === 1; $('speed').append(o); }
   initGL(); wire(); if (!glOK) { $('gl').hidden = true; $('flat').hidden = false; }
