@@ -44,10 +44,20 @@ def _trace_lines(p):
     return (gzip.open(p, "rt", errors="replace") if str(p).endswith(".gz") else open(p, errors="replace")).read().splitlines()
 
 
+def declared_execution(d: pathlib.Path):
+    """(execution, how). A `twig-run.json` sidecar ({"execution": "qemu"|"hardware"}) in the run dir or its parent is authoritative;
+    otherwise a 'qemu' in the directory path is used and flagged as inferred."""
+    for c in (d, d.parent):
+        j = _json(c / "twig-run.json")
+        if j and j.get("execution") in ("qemu", "hardware"):
+            return j["execution"], "declared"
+    return ("qemu", "inferred from the directory name") if "qemu" in str(d).lower() else ("unspecified", "none")
+
+
 def classify(platform: str, path: str, summary: dict | None) -> str:
     low = path.lower()
     if platform == "qnx":
-        return "qnx-qemu" if "qemu" in low else "qnx-target"
+        return "qnx-qemu" if declared_execution(pathlib.Path(path))[0] == "qemu" else "qnx-target"
     if platform == "linux-sim" or "linux-sim" in low or "/sim/" in low:
         return "linux-sim"
     return "unknown"
@@ -75,6 +85,8 @@ def manifest(path: str) -> dict:
     limits = []
     if cls == "qnx-qemu":
         limits.append("measured inside QEMU: timing is not a hardware or vehicle timing guarantee")
+    if declared_execution(d)[1].startswith("inferred"):
+        limits.append("execution environment (QEMU) is inferred from the directory name; add twig-run.json to declare it")
     if cls == "linux-sim":
         limits.append("Linux emulation of QNX IPC: not QNX evidence")
     if (prov.get("git") or {}).get("dirty_files"):
@@ -85,7 +97,7 @@ def manifest(path: str) -> dict:
          "provenance_class": cls,
          "source": {"commit": (prov.get("git") or {}).get("commit"), "dirty_files": (prov.get("git") or {}).get("dirty_files")},
          "toolchain": {"compiler": prov.get("compiler"), "build_host": prov.get("host")},
-         "target": {"platform": platform, "arch": prov.get("arch"), "qnx_release": rel, "execution": "qemu" if "qemu" in str(d).lower() else "unspecified",
+         "target": {"platform": platform, "arch": prov.get("arch"), "qnx_release": rel, "execution": declared_execution(d)[0], "execution_source": declared_execution(d)[1],
                     "address": None},          # the ssh address in summary.json is deliberately not carried into manifests
          "binaries": prov.get("binaries") or {},
          "files": {"events.jsonl": {"sha256": sha256_file(evp), "events": len(evs)}},
@@ -199,3 +211,29 @@ def events(path: str) -> dict:
                                  "nested": tx["parent"] is not None}})
     out.sort(key=lambda e: (e["t_ns"] is None, e["t_ns"] or 0))
     return {"run_id": m["run_id"], "provenance_class": cls, "alignment": align_, "events": out}
+
+
+# ------------------------------------------------------------ run compare ---
+def _windows(path):
+    p = _find(pathlib.Path(path), "events.jsonl")
+    return [e for e in (json.loads(l) for l in p.read_text().splitlines() if l.strip().startswith("{")) if e.get("ev") == "window"]
+
+
+def compare(base: str, cand: str, tol: float = 0.10) -> dict:
+    """Baseline vs candidate run. Refuses to compare across provenance classes (QEMU vs Linux-sim numbers are not comparable)."""
+    a, b = manifest(base), manifest(cand)
+    if a["provenance_class"] != b["provenance_class"]:
+        return {"verdict": "INCONCLUSIVE", "reason": f"runs differ in provenance ({a['provenance_class']} vs {b['provenance_class']}): their timings are not comparable"}
+    if not (a["ledger"]["ok"] and b["ledger"]["ok"]):
+        return {"verdict": "INCONCLUSIVE", "reason": "a ledger hash chain does not verify"}
+    wa, wb = _windows(base), _windows(cand)
+    if not wa or not wb:
+        return {"verdict": "INCONCLUSIVE", "reason": "a run has no measurement windows"}
+    stat = lambda w: {"windows": len(w), "misses": sum(x.get("misses") or 0 for x in w), "worst_max_ns": max(x.get("max_ns") or 0 for x in w),
+                      "median_p99_ns": statistics.median(x.get("p99_ns") or 0 for x in w)}
+    sa, sb = stat(wa), stat(wb)
+    worse = sb["misses"] > sa["misses"] or sb["median_p99_ns"] > sa["median_p99_ns"] * (1 + tol)
+    better = sb["misses"] < sa["misses"] or sb["median_p99_ns"] < sa["median_p99_ns"] * (1 - tol)
+    return {"verdict": "REGRESSION" if worse else "IMPROVED" if better else "SAME", "provenance_class": a["provenance_class"], "baseline": {"run_id": a["run_id"], **sa},
+            "candidate": {"run_id": b["run_id"], **sb}, "tolerance": tol, "same_scenario": a["scenario"].split("/")[-1] == b["scenario"].split("/")[-1],
+            "note": "median window p99 is compared with a tolerance; any extra deadline miss is a regression; only meaningful when same_scenario is true"}

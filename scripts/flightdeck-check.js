@@ -26,6 +26,10 @@ const ok = (c, m) => (c ? console.log('ok  ', m) : bad(m));
   await page.click('#views button[data-v=C]'); await page.waitForTimeout(300); ok(/Kernel-trace lanes/.test(await page.textContent('#legend')), 'CPU view shows real kernel-trace lanes');
   ok(/qnx-qemu/.test(await page.textContent('#detail')), 'run manifest shown in the detail panel');
   for (const v of 'ABCDE') { await page.click(`#views button[data-v=${v}]`); await page.waitForTimeout(250); await page.screenshot({ path: `${SP}/qnx-view-${v}.png` }); }
+  await page.click('#whatif'); await page.waitForFunction(() => /PROPOSAL/.test(document.getElementById('detail').textContent), null, { timeout: 15000 });
+  ok(/MODEL_ONLY_UNVERIFIED/.test(await page.textContent('#detail')), 'what-if proposes a fix and labels it model-only/unverified');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#dossier')]);
+  const txt = fs.readFileSync(await dl.path(), 'utf8'); ok(/Incident dossier/.test(txt) && !/<script/.test(txt) && /twigload/.test(txt), 'dossier downloads as a standalone page');
   await page.click('#cmp'); ok(/before_rollback/.test(await page.textContent('#detail')), 'compare before/after');
   await page.click('#mode2d'); await page.waitForTimeout(300); await page.screenshot({ path: `${SP}/qnx-2d.png` });
   ok((await page.locator('#topnav a').count()) >= 2 && /Flight Deck/.test(await page.textContent('#topnav')), 'nav is built from /api/modules');

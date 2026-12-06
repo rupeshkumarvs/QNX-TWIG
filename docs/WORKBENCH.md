@@ -32,3 +32,15 @@ Investigator causes: `overrun`, `preemption` (with a configuration hint when the
 explained or < 90 % trace coverage ⇒ `INCONCLUSIVE`. No language model is involved.
 
 API (signed-in): `/api/deck/manifest|investigate|events?source=ev:<id>`; ids come from `/api/deck/sources`, never paths.
+
+## Beyond the baseline
+
+| Command | Does |
+|---|---|
+| `whatif PATH [--miss N]` | Builds a scheduling model from what the investigator measured, **checks that the model reproduces the observed miss** (committed QNX run: model 4300 µs vs observed 4314 µs), then evaluates "lower the culprit below the loop" and "raise the loop above the culprit". If the model cannot reproduce the miss, or the cause is not measured preemption, it returns INCONCLUSIVE. Always `MODEL_ONLY_UNVERIFIED`. |
+| `dossier PATH [-o FILE]` | One standalone incident page (no scripts, no network): provenance class, ledger status, causal verdicts with trace references, what-if, limitations, file hashes. Also the Flight Deck's "export dossier". |
+| `run compare BASE CAND` | CI-style regression check between two runs; exit 1 on regression, 2 when not comparable (different provenance class or a ledger that does not verify). |
+| `doctor` | Exact environment check with the fix for each gap; QNX tools missing are reported MISSING/BLOCKED, never OK. |
+
+Execution environment is read from a `twig-run.json` sidecar (`{"execution": "qemu"|"hardware"}`); a `qemu` in the directory
+name is only a flagged fallback. The committed QNX evidence directories carry sidecars, taken from their README.

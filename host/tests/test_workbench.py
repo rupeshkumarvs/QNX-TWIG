@@ -419,3 +419,58 @@ def test_spine_api_endpoints(tmp_path):
         srv.shutdown()
         S.engine.stop()
         S.store.close()
+
+
+# ------------------------------------------------ what-if, dossier, doctor, compare ---
+from twig import dossier as DOS, doctor as DOC, whatif as WIF  # noqa: E402
+
+
+def test_whatif_reproduces_the_observed_miss_before_advising():
+    r = WIF.whatif(str(QNX_T))
+    assert r["verdict"] == "PROPOSAL" and r["status"] == "MODEL_ONLY_UNVERIFIED" and r["provenance"] == "model"
+    assert abs(r["model_response_us"] - r["observed_cycle_us"]) <= 0.05 * r["observed_cycle_us"]      # model matches the real 4.31 ms cycle
+    assert r["baseline_misses"] > 0 and r["recommended"]["thread"] == "twigload" and r["recommended"]["to"] < 40
+    assert all(o["model_misses"] == 0 for o in r["options"])
+
+
+def test_whatif_refuses_when_it_cannot_explain_the_observation(tmp_path, monkeypatch):
+    d = tmp_path / "ledger-only"
+    d.mkdir()
+    shutil.copy(QNX_T / "T/events.jsonl", d)
+    assert WIF.whatif(str(d))["verdict"] == "INCONCLUSIVE"                       # no trace -> no diagnosis -> no advice
+    assert WIF.whatif(str(QNX_T), 5)["verdict"] == "INCONCLUSIVE"                # no such miss
+    monkeypatch.setattr(WIF, "TOL", 0.0001)
+    monkeypatch.setattr(WIF.schedmodel, "TICK_US", 500)
+    assert WIF.whatif(str(QNX_T))["verdict"] == "INCONCLUSIVE"                   # a coarse model that does not reproduce the miss may not advise
+
+
+def test_dossier_is_standalone_and_escaped():
+    h = DOS.build(str(QNX_T))
+    assert "<script" not in h and "twigload" in h and "run-8dc05a764f3e" in h and "qnx-qemu" in h and "MODEL" in h.upper()
+    assert "http://" not in h and "https://" not in h
+
+
+def test_compare_refuses_across_provenance_and_flags_regressions(tmp_path):
+    sim = str(ROOT / "docs/evidence/sim/demo-linux-sim")
+    assert SP.compare(str(QNX_T), sim)["verdict"] == "INCONCLUSIVE"
+    assert SP.compare(str(QNX_T), str(QNX_T))["verdict"] == "SAME"
+    worse = tmp_path / "w"
+    shutil.copytree(QNX_T / "T", worse)
+    (worse / "twig-run.json").write_text(json.dumps({"execution": "qemu"}))
+    lines = (worse / "events.jsonl").read_text().splitlines()
+    out = []
+    for l in lines:
+        e = json.loads(l)
+        if e.get("ev") == "window":
+            e["misses"] = 1
+        out.append(l if e.get("ev") != "window" else json.dumps(e))
+    (worse / "events.jsonl").write_text("\n".join(out) + "\n")
+    r = SP.compare(str(QNX_T), str(worse))
+    assert r["verdict"] == "INCONCLUSIVE" and "hash chain" in r["reason"]        # an edited ledger cannot be compared
+
+
+def test_doctor_never_reports_missing_qnx_tools_as_ok(monkeypatch):
+    monkeypatch.setattr(DOC.build.shutil, "which", lambda n: None)
+    res = {c["check"]: c for c in DOC.checks()}
+    assert res["QNX SDP (qcc, QNX_TARGET)"]["status"] == "BLOCKED" and res["mkifs"]["status"] == "MISSING" and res["mkifs"]["fix"]
+    assert "mkifs" in DOC.summary(list(res.values()))["blocked_for_qnx"]

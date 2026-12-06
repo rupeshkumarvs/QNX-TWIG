@@ -2,10 +2,10 @@
 from __future__ import annotations
 import argparse, gzip, json, os, pathlib, sys
 
-from . import deck, portability, ipc, contract as ctr, schedmodel, faults, vehicle, provenance, kev, build as bld, buildfile, spine, investigate
+from . import deck, portability, ipc, contract as ctr, schedmodel, faults, vehicle, provenance, kev, build as bld, buildfile, spine, investigate, whatif as wif, dossier as dos, doctor as doc
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-COMMANDS = ("deck", "port", "ipc", "contract", "sched", "faults", "prov", "check-supervisor", "build", "image", "run")
+COMMANDS = ("deck", "port", "ipc", "contract", "sched", "faults", "prov", "check-supervisor", "build", "image", "run", "whatif", "dossier", "doctor")
 
 
 def evidence_sources() -> list[dict]:
@@ -180,14 +180,21 @@ def main(c: str, rest: list[str]) -> int:
         return {"PASS": 0, "FAIL": 1}.get(r["verdict"], 2)
     if c == "run":
         p = _p("run")
-        p.add_argument("op", choices=["register", "verify", "events", "investigate", "list", "manifest"])
+        p.add_argument("op", choices=["register", "verify", "events", "investigate", "list", "manifest", "compare"])
         p.add_argument("path", nargs="?")
+        p.add_argument("candidate", nargs="?")
         o = p.parse_args(rest)
         if o.op == "list":
             _out([r["manifest"] for r in spine.runs()])
             return 0
         if not o.path:
             raise SystemExit(f"twig run {o.op} needs an evidence directory")
+        if o.op == "compare":
+            if not o.candidate:
+                raise SystemExit("twig run compare BASELINE CANDIDATE")
+            r = spine.compare(o.path, o.candidate)
+            _out(r)
+            return {"SAME": 0, "IMPROVED": 0, "REGRESSION": 1}.get(r["verdict"], 2)
         if o.op == "register":
             _out(spine.register(o.path))
         elif o.op == "manifest":
@@ -208,4 +215,27 @@ def main(c: str, rest: list[str]) -> int:
             _out({"ok": not bad, "problems": bad})
             return 1 if bad else 0
         return 0
+    if c == "whatif":
+        p = _p("whatif")
+        p.add_argument("path")
+        p.add_argument("--miss", type=int, default=0)
+        o = p.parse_args(rest)
+        r = wif.whatif(o.path, o.miss)
+        _out(r)
+        return 0 if r["verdict"] == "PROPOSAL" else 2
+    if c == "dossier":
+        p = _p("dossier")
+        p.add_argument("path")
+        p.add_argument("-o", "--out")
+        o = p.parse_args(rest)
+        h = dos.build(o.path)
+        if o.out:
+            open(o.out, "w").write(h)
+        else:
+            sys.stdout.write(h)
+        return 0
+    if c == "doctor":
+        res = doc.checks()
+        _out({"checks": res, **doc.summary(res)})
+        return 0 if doc.summary(res)["ok_for_host_work"] else 1
     raise SystemExit(f"unknown command {c}")

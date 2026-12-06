@@ -35,3 +35,9 @@ are partial, model-only.
 | qcc cross-build, mkifs image build, QEMU boot/run, aarch64 execution | BLOCKED | needs the SDP and images; `twig build run` returns BLOCKED, not success |
 | `.kev` binary reader, live capture, resource-manager fuzzing, QEMU test farm, MCP tools for new modules, CI action integration | NOT DONE | |
 | Badge correction | FIXED | QNX-in-QEMU runs were labelled "QNX TARGET DATA"; now "QNX 8.0 IN QEMU (not hardware)" |
+
+## Additions after Phase II
+
+269 host tests pass; Flight Deck browser check 22/22 (adds what-if and dossier download). A test exposed that
+QEMU detection by directory name was fragile (copying a run lost the label): it is now read from `twig-run.json`, with
+the name only as a flagged fallback. Still BLOCKED: qcc builds, mkifs images, QEMU runs. `doctor` lists exactly what is missing.

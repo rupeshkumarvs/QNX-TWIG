@@ -232,6 +232,18 @@ function wire() {
   $('play').onclick = () => { S.playing = !S.playing; if (S.playing && S.t >= S.tmax) seek(0); $('play').textContent = S.playing ? 'Pause' : 'Play'; };
   $('speed').onchange = (e) => (S.speed = +e.target.value); $('back').onclick = () => seek(S.t - S.tmax / 200); $('fwd').onclick = () => seek(S.t + S.tmax / 200);
   $('pmiss').onclick = () => jump(['deadline_miss'], -1); $('nmiss').onclick = () => jump(['deadline_miss'], 1); $('nroll').onclick = () => jump(['rollback', 'rollback_requested', 'rollback_applied'], 1);
+  $('whatif').onclick = async () => {
+    const d = $('detail'); d.textContent = ''; const src = $('source').value;
+    if (!src.startsWith('ev:')) { d.textContent = 'What-if needs a target run (ev:) with a measured preemption; model sources are already model.'; return; }
+    const idx = Math.max(0, missMarks().findIndex((m) => m.t_ms >= S.t - .01)); d.textContent = 'running the model…';
+    try { const r = await api(`/api/deck/whatif?source=${encodeURIComponent(src)}&miss=${idx}`); d.textContent = '';
+      const h = document.createElement('p'); h.textContent = `${r.verdict} · ${r.status}`; h.className = r.verdict === 'PROPOSAL' ? 'ok' : 'warn'; d.append(h);
+      const pre = document.createElement('pre'); pre.textContent = JSON.stringify(r.options ? { observed_cycle_us: r.observed_cycle_us, model_response_us: r.model_response_us, options: r.options, recommended: r.recommended, note: r.note } : r, null, 2); d.append(pre);
+    } catch (e) { d.textContent = String(e.message || e); } };
+  $('dossier').onclick = async () => {
+    const src = $('source').value; if (!src.startsWith('ev:')) { $('detail').textContent = 'A dossier needs a recorded run (ev:).'; return; }
+    try { const r = await api(`/api/deck/dossier?source=${encodeURIComponent(src)}`); const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([r.html], { type: 'text/html' })); a.download = 'twig-incident-dossier.html'; a.click(); URL.revokeObjectURL(a.href); } catch (e) { $('detail').textContent = String(e.message || e); } };
   $('cmp').onclick = (e) => { S.compare = !S.compare; e.target.setAttribute('aria-pressed', S.compare); if (S.compare) compare(); };
   $('tl').onclick = (e) => { const r = e.target.getBoundingClientRect(); seek(((e.clientX - r.left) / r.width) * S.tmax); const m = S.doc.markers.filter((x) => x.kind === 'deadline_miss').find((x) => Math.abs(x.t_ms - S.t) < S.tmax / 80); if (m) chain(m); };
   $('filter').oninput = (e) => { const q = e.target.value.toLowerCase(); for (const [n, m] of Object.entries(nodes)) m.visible = !q || n.toLowerCase().includes(q); for (const x of edges) x.ln.visible = !q || x.e.from.toLowerCase().includes(q) || x.e.to.toLowerCase().includes(q); };
