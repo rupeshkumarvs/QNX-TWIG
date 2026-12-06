@@ -29,3 +29,4 @@ body.deck{height:100vh;padding-bottom:0;display:grid;grid-template-rows:auto aut
 [hidden]{display:none!important}
 body.deck.embed>.top,body.deck.embed>.skip{display:none}
 body.deck.embed{grid-template-rows:auto minmax(0,1fr) auto;background:transparent}
+#veh,#tod{min-width:150px}

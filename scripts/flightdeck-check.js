@@ -37,9 +37,9 @@ const ok = (c, m) => (c ? console.log('ok  ', m) : bad(m));
   ok((await page.locator('#topnav a').count()) >= 2 && /Flight Deck/.test(await page.textContent('#topnav')), 'nav is built from /api/modules');
   ok((await page.locator('#views button').count()) === 5, 'views are built dynamically');
   await go('model:fusion_overrun');
-  for (const k of ['dump', 'fire']) { await page.selectOption('#veh', k); await page.waitForTimeout(900); await page.screenshot({ path: `${SP}/vehicle-${k}.png` }); }
-  ok((await page.locator('#veh option').count()) === 3, 'three vehicles selectable in the physical view');
-  await page.selectOption('#veh', 'pickup');
+  for (const k of ['classic', 'tow', 'dump', 'fire', 'pickup']) { await page.selectOption('#veh', k); await page.waitForTimeout(900); await page.screenshot({ path: `${SP}/vehicle-${k}.png` }); }
+  ok((await page.locator('#veh option').count()) === 6, 'six vehicles selectable in the physical view');
+  await page.selectOption('#veh', 'raptor'); for (const t of ['dusk', 'night', 'day']) { await page.selectOption('#tod', t); await page.waitForTimeout(700); await page.screenshot({ path: `${SP}/time-${t}.png` }); }
   ok((await page.textContent('#prov')).includes('MODEL'), 'model replay labelled MODEL');
   await page.click('#nmiss'); await page.waitForTimeout(200); await page.click('#views button[data-v=C]'); await page.waitForTimeout(400); await page.screenshot({ path: `${SP}/model-C.png` });
   // the other two pages share the chrome and list the same modules

@@ -4,7 +4,7 @@
 import * as THREE from './three.module.min.js';
 
 const std = (o) => new THREE.MeshStandardMaterial(o);
-export const KINDS = [['pickup', 'Pickup 4x4'], ['dump', 'Dump truck'], ['fire', 'Fire truck']];
+export const KINDS = [['raptor', 'Raptor pickup (white)'], ['pickup', 'Pickup 4x4 (grey)'], ['classic', "'70s stake-bed pickup"], ['tow', 'Tow truck'], ['dump', 'Dump truck'], ['fire', 'Fire truck']];
 
 let glowTex;
 const glowTexture = () => {
@@ -75,13 +75,13 @@ function sensors(g, M, o) {
 function lamp(g, x, y, z, w, h, d, col, k, size) { const m = shade(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), lightMat(col, k))); m.position.set(x, y, z); g.add(m); if (size) { const s = glow(col, size, .65); s.position.set(x + (x > 0 ? .08 : -.08), y, z); g.add(s); } return m; }
 function headlights(g, x, ys, zs, power = 70) {
   const out = [];
-  for (const z of zs) { const sp = new THREE.SpotLight(0xfff0d8, power, 28, .5, .7, 1.4); sp.position.set(x, ys, z); sp.target.position.set(x + 12, 0, z * .6); g.add(sp, sp.target); out.push(sp); }
+  for (const z of zs) { const sp = new THREE.SpotLight(0xfff0d8, power, 28, .5, .7, 1.4); sp.position.set(x, ys, z); sp.userData.base = power; sp.target.position.set(x + 12, 0, z * .6); g.add(sp, sp.target); out.push(sp); }
   return out;
 }
 
 // ---------------------------------------------------------------- pickup (F-series style, off-road package) --
-function pickup() {
-  const g = new THREE.Group(), M = mats(0x7b838c, .26), wheels = [], extra = { flash: [] };
+function pickup(hex = 0x7b838c) {
+  const g = new THREE.Group(), M = mats(hex, .26), wheels = [], extra = { flash: [] };
   g.add(box(5.7, .35, 1.9, M.dark, 0, .62, 0));
   g.add(profile([[-2.95, .62], [-2.95, 1.66], [-.95, 1.66], [-.85, 1.72], [-.55, 2.5], [1.0, 2.55], [1.62, 1.8], [2.85, 1.84], [3.0, 1.62], [3.0, .62]], 2.04, M.paint));
   // windows: side glass, windscreen, rear glass
@@ -174,7 +174,65 @@ function fire() {
   return { g, wheels, paint: M.paint, beaconM, height: 4.6, headlights: headlights(g, 3.5, 1.1, [.9, -.9], 90), underglowW: [8.8, 2.8], ...sn, flash };
 }
 
-const BUILD = { pickup, dump, fire };
+// ---------------------------------------------------------------- '70s stake-bed pickup (red, chrome, round headlamps) --
+function classic() {
+  const g = new THREE.Group(), M = mats(0xb3201a, .38), wheels = [], wood = std({ color: 0x8a5a33, roughness: .8 });
+  g.add(box(5.2, .3, 1.7, M.dark, 0, .72, 0));
+  g.add(profile([[-.45, .75], [-.45, 2.18], [-.1, 2.28], [.85, 2.28], [1.2, 1.78], [1.4, 1.72], [2.7, 1.72], [2.82, 1.55], [2.82, .75]], 1.94, M.paint, .1));
+  const win = [[-.22, 1.8], [-.06, 2.18], [.82, 2.2], [1.08, 1.8]];
+  for (const z of [.98, -.98]) { const p = panel(win, M.glass); p.position.z = z; g.add(p); }
+  const ws = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.0), M.glass); ws.rotation.order = 'ZYX'; ws.rotation.set(0, Math.PI / 2, .36); ws.position.set(1.12, 2.0, 0); g.add(ws);
+  // wooden stake bed: deck, side planks, stakes, headboard, tailgate
+  g.add(box(2.9, .14, 1.9, wood, -1.95, 1.2, 0));
+  for (const z of [.95, -.95]) { for (let i = 0; i < 3; i++) g.add(box(2.9, .16, .06, wood, -1.95, 1.4 + i * .22, z)); for (let i = 0; i < 6; i++) g.add(box(.1, .76, .1, M.steel, -3.3 + i * .55, 1.55, z)); }
+  g.add(box(.08, .78, 1.9, wood, -.5, 1.58, 0)); for (let i = 0; i < 3; i++) g.add(box(.06, .16, 1.9, wood, -3.4, 1.4 + i * .22, 0));
+  // front: chrome grille bars, round headlamps in chrome rings, big bumper
+  g.add(box(.1, .7, 1.5, M.dark, 2.85, 1.15, 0)); for (let i = 0; i < 5; i++) g.add(box(.12, .05, 1.46, M.chrome, 2.88, .92 + i * .14, 0));
+  for (const z of [.72, -.72]) { const ring = new THREE.Mesh(new THREE.TorusGeometry(.17, .035, 10, 28), M.chrome); ring.rotation.y = Math.PI / 2; ring.position.set(2.86, 1.42, z); g.add(ring);
+    const d = new THREE.Mesh(new THREE.CircleGeometry(.15, 24), lightMat(0xfff1d8, 3.4)); d.rotation.y = Math.PI / 2; d.position.set(2.87, 1.42, z); g.add(d); const gl = glow(0xfff1d8, 1.6, .7); gl.position.set(2.96, 1.42, z); g.add(gl); }
+  g.add(box(.22, .22, 2.1, M.chrome, 2.98, .72, 0)); g.add(box(.2, .2, 2.1, M.chrome, -3.5, .8, 0));
+  for (const z of [.7, -.7]) lamp(g, -3.5, 1.28, z, .05, .18, .22, 0xff1c10, 2.6, .9);
+  for (const z of [1.05, -1.05]) { g.add(box(.1, .26, .4, M.chrome, 1.2, 1.95, z * 1.04)); }
+  for (const [x, z] of [[1.75, .98], [1.75, -.98], [-1.5, .98], [-1.5, -.98]]) wheelAt(g, wheels, M, x, .56, z, .56, .46, false);
+  const beaconM = lightMat(0xff443a, 3), bar = shade(new THREE.Mesh(new THREE.BoxGeometry(.12, .08, 1.2), beaconM)); bar.position.set(.4, 2.34, 0); g.add(bar);
+  const sn = sensors(g, M, { lidar: [.3, 2.75, 0], camera: [1.25, 2.2, 0], radar: [3.05, .72, 0], imu: [-1.5, 1.4, 0] });
+  return { g, wheels, paint: M.paint, beaconM, height: 3.3, headlights: headlights(g, 2.95, 1.42, [.72, -.72], 55), underglowW: [5.2, 1.9], ...sn };
+}
+
+// ---------------------------------------------------------------- tow truck (white, service body, boom and hook) --
+function tow() {
+  const g = new THREE.Group(), M = mats(0xeceff2, .3), wheels = [], flash = [];
+  g.add(box(7.0, .32, 1.1, M.dark, -.3, .9, 0));
+  g.add(profile([[1.0, .98], [1.0, 2.1], [1.3, 2.7], [2.2, 2.74], [2.7, 1.9], [3.35, 1.84], [3.45, 1.6], [3.45, .98]], 2.2, M.paint, .1));
+  const win = [[1.12, 1.9], [1.35, 2.6], [2.15, 2.62], [2.55, 1.9]];
+  for (const z of [1.12, -1.12]) { const p = panel(win, M.glass); p.position.z = z; g.add(p); }
+  const ws = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 1.0), M.glass); ws.rotation.order = 'ZYX'; ws.rotation.set(0, Math.PI / 2, .55); ws.position.set(2.47, 2.3, 0); g.add(ws);
+  g.add(box(.1, .7, 1.7, M.dark, 3.5, 1.3, 0)); for (let i = 0; i < 4; i++) g.add(box(.12, .05, 1.62, M.chrome, 3.52, 1.06 + i * .15, 0));
+  g.add(box(.28, .32, 2.3, M.chrome, 3.6, .78, 0));
+  for (const z of [.82, -.82]) { lamp(g, 3.5, 1.5, z, .06, .22, .5, 0xfff4e2, 4, 1.8); }
+  // service body with grey compartment doors
+  g.add(profile([[-3.4, .98], [-3.4, 2.1], [.9, 2.1], [.9, .98]], 2.3, M.paint, .08));
+  const doorM = std({ color: 0x8c9298, metalness: .8, roughness: .45 });
+  for (const z of [1.17, -1.17]) for (let i = 0; i < 3; i++) { g.add(box(.95, .85, .04, doorM, -2.7 + i * 1.15, 1.45, z)); g.add(box(.2, .05, .06, M.chrome, -2.7 + i * 1.15, 1.45, z * 1.01)); }
+  // boom: two A-frame struts, a main arm tilted back, sheave and hook on a chain
+  g.add(box(2.2, .16, 1.6, M.steel, -1.2, 2.2, 0));
+  for (const z of [.55, -.55]) { const st = new THREE.Mesh(new THREE.BoxGeometry(.14, 2.6, .14), M.steel); st.position.set(-2.5, 3.3, z); st.rotation.z = .55; g.add(st); }
+  const arm = shade(new THREE.Mesh(new THREE.BoxGeometry(.2, 3.0, .24), std({ color: 0xff7a1a, metalness: .6, roughness: .4 }))); arm.position.set(-3.2, 3.5, 0); arm.rotation.z = .85; g.add(arm);
+  const sheave = new THREE.Mesh(new THREE.CylinderGeometry(.16, .16, .1, 20), M.chrome); sheave.rotation.x = Math.PI / 2; sheave.position.set(-4.3, 4.7, 0); g.add(sheave);
+  const chain = new THREE.Mesh(new THREE.CylinderGeometry(.02, .02, 1.7, 8), M.chrome); chain.position.set(-4.3, 3.8, 0); g.add(chain);
+  const hook = new THREE.Mesh(new THREE.TorusGeometry(.14, .035, 8, 20, Math.PI * 1.4), M.chrome); hook.position.set(-4.3, 2.92, 0); hook.rotation.z = Math.PI; g.add(hook);
+  // roof light bar: amber strobes
+  g.add(box(.3, .1, 1.7, M.trim, 1.75, 2.82, 0));
+  for (let i = 0; i < 4; i++) { const m = lightMat(0xffa21a, 2.5), b = shade(new THREE.Mesh(new THREE.BoxGeometry(.24, .14, .36), m)); b.position.set(1.75, 2.92, -.6 + i * .4); g.add(b); const s = glow(0xffa21a, 1.6, 0); s.position.set(1.75, 3.0, -.6 + i * .4); g.add(s); flash.push({ m, s, ph: i % 2 ? 0 : Math.PI }); }
+  for (const z of [.9, -.9]) lamp(g, -3.42, 1.4, z, .06, .26, .3, 0xff1c10, 3, 1.3);
+  for (const z of [1.1, -1.1]) wheelAt(g, wheels, M, 2.35, .72, z, .72, .46, false);
+  for (const x of [-.8, -2.4]) for (const z of [1.1, -1.1]) wheelAt(g, wheels, M, x, .72, z, .72, .42, true);
+  const beaconM = lightMat(0xff443a, 3), bar = shade(new THREE.Mesh(new THREE.BoxGeometry(.2, .1, 1.1), beaconM)); bar.position.set(.6, 2.2, 0); g.add(bar);
+  const sn = sensors(g, M, { lidar: [.4, 2.55, 0], camera: [2.5, 2.7, 0], radar: [3.75, .72, 0], imu: [-.5, 2.3, 0] });
+  return { g, wheels, paint: M.paint, beaconM, height: 5.4, headlights: headlights(g, 3.55, 1.5, [.82, -.82], 85), underglowW: [7.6, 2.6], ...sn, flash };
+}
+
+const BUILD = { pickup, raptor: () => pickup(0xeef0f2), classic, tow, dump, fire };
 
 // Returns { group, tick(dt, speed, clock), setState(cls), height }. `T` holds the console's theme colours as numbers.
 export function buildVehicle(kind, T) {
@@ -182,17 +240,21 @@ export function buildVehicle(kind, T) {
   const [uw, ud] = v.underglowW, ugM = new THREE.MeshBasicMaterial({ map: glowTexture(), color: T.coral, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: .95 });
   const ug = new THREE.Mesh(new THREE.PlaneGeometry(uw * 1.5, ud * 1.9), ugM); ug.rotation.x = -Math.PI / 2; ug.position.set(0, .03, 0); v.g.add(ug);
   const pl = new THREE.PointLight(T.coral, 7, 7, 1.6); pl.position.set(0, .35, 0); v.g.add(pl);
-  const state = { ok: T.coral, warn: T.warn, bad: T.bad };
+  const state = { ok: T.coral, warn: T.warn, bad: T.bad }; let lvl = 1;
+  v.g.traverse((o) => { if (o.isSpotLight) o.intensity = o.userData.base * lvl; });
   return {
     group: v.g, height: v.height, wheels: v.wheels, lidar: v.lidar,
     setState(cls) {
       const c = state[cls] ?? T.coral; ugM.color.setHex(c); pl.color.setHex(c); v.beaconM.color.setHex(c); v.beaconM.emissive.setHex(c);
       v.led.forEach((m) => { m.color.setHex(c); m.emissive.setHex(c); });
     },
+    setLevel(k) {   // 0 = full daylight (lamps barely visible), 1 = dusk, 1.4 = night
+      lvl = k; v.g.traverse((o) => { if (o.isSpotLight) o.intensity = o.userData.base * (.15 + .85 * k); }); ugM.userData.k = k;
+    },
     tick(dt, sp, clock) {
       v.wheels.forEach((w) => { w.rotation.z -= (dt * 6 * sp) / w.userData.r; });
       if (v.lidar) v.lidar.rotation.y += dt * 9;
-      ugM.opacity = .8 + .15 * Math.sin(clock * 2.2); pl.intensity = 6 + 1.6 * Math.sin(clock * 2.2);
+      const kk = .35 + .65 * Math.min(1, lvl); ugM.opacity = kk * (.8 + .15 * Math.sin(clock * 2.2)); pl.intensity = kk * (6 + 1.6 * Math.sin(clock * 2.2));
       for (const f of v.flash || []) { const on = Math.sin(clock * 9 + f.ph) > .35 ? 1 : 0; f.m.emissiveIntensity = .3 + on * 5; f.s.material.opacity = on * .9; }
     },
   };

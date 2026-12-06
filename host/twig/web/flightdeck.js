@@ -51,26 +51,38 @@ function initGL() {
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   scene = new THREE.Scene(); scene.background = new THREE.Color(T.bg); scene.fog = new THREE.Fog(T.bg, 30, 70);
   camera = new THREE.PerspectiveCamera(50, 1, .1, 200);
-  scene.environment = skyEnvironment();
-  scene.add(new THREE.HemisphereLight(0xbfd8ff, 0x1a1512, .35)); const d = new THREE.DirectionalLight(0xffe2c8, 3.4); d.position.set(9, 13, 7);
+  scene.environment = skyEnvironment('day');
+  const hemi = new THREE.HemisphereLight(0xbfd8ff, 0x1a1512, .35); scene.add(hemi); const d = new THREE.DirectionalLight(0xffe2c8, 3.4); d.position.set(9, 13, 7);
   d.castShadow = true; d.shadow.mapSize.set(2048, 2048); Object.assign(d.shadow.camera, { left: -14, right: 14, top: 10, bottom: -10, near: 1, far: 40 }); d.shadow.bias = -.0004; d.shadow.normalBias = .03; scene.add(d);
-  const rim = new THREE.DirectionalLight(0xff6a4a, .9); rim.position.set(-8, 5, -9); scene.add(rim);   // coral rim light, the console's accent
+  const rim = new THREE.DirectionalLight(0xff6a4a, .9); rim.position.set(-8, 5, -9); scene.add(rim); scene.userData.sun = d; scene.userData.hemi = hemi; scene.userData.rim = rim;   // coral rim light, the console's accent
   const grid = new THREE.GridHelper(80, 80, T.line, 0x15181a); grid.material.transparent = true; grid.material.opacity = .45; scene.add(grid); scene.userData.grid = grid; scene.userData.bg = new THREE.Color(T.bg);
   for (const k of 'ABCDE') { groups[k] = new THREE.Group(); scene.add(groups[k]); }
-  buildTruck(); const cv = $('gl');
+  buildTruck(); setMode(new URLSearchParams(location.search).get('time') || 'day'); const cv = $('gl');
   let drag = null;
   cv.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, moved: false }; cv.setPointerCapture(e.pointerId); });
   cv.addEventListener('pointermove', (e) => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true; cam.th -= dx * .007; cam.ph = Math.min(1.5, Math.max(.2, cam.ph - dy * .007)); drag.x = e.clientX; drag.y = e.clientY; });
   cv.addEventListener('pointerup', (e) => { if (drag && !drag.moved) pick(e); drag = null; });
   cv.addEventListener('wheel', (e) => { e.preventDefault(); cam.r = Math.min(45, Math.max(5, cam.r * (1 + Math.sign(e.deltaY) * .08))); }, { passive: false });
 }
-// A procedural environment map (dusk sky, warm horizon, dark ground) so metal and glass have something to reflect.
-function skyEnvironment() {
-  const c = document.createElement('canvas'); c.width = 512; c.height = 256; const g = c.getContext('2d');
-  const gr = g.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, '#1b2a44'); gr.addColorStop(.42, '#8a8f9c'); gr.addColorStop(.5, '#ffb48a'); gr.addColorStop(.52, '#2a2420'); gr.addColorStop(1, '#0c0d0e');
-  g.fillStyle = gr; g.fillRect(0, 0, 512, 256); g.fillStyle = '#fff6ea'; g.fillRect(90, 40, 60, 14); g.fillRect(330, 52, 90, 10);   // soft-box reflections
-  const tex = new THREE.CanvasTexture(c); tex.mapping = THREE.EquirectangularReflectionMapping; tex.colorSpace = THREE.SRGBColorSpace;
-  const pm = new THREE.PMREMGenerator(renderer), env = pm.fromEquirectangular(tex).texture; tex.dispose(); pm.dispose(); return env;
+// Time of day: sky, fog, sun, ambient and how much the lamps and windows glow. `lvl` scales every lamp: 0 daylight, 1 dusk, 1.4 night.
+const MODES = {
+  day: { sky: ['#3f93e0', '#7fc0ee', '#cfe8f6', '#f6f0dc'], ground: '#8a8f75', fog: 0xbcd9ee, near: 45, far: 160, sun: [0xfff3df, 3.8], hemi: .9, rim: 0, exp: 1.0, lvl: 0, win: 0, bld: 0x98a4b6, grass: 0x5a7438, rough: .7, soft: '#ffffff' },
+  dusk: { sky: ['#120a24', '#5a1f5c', '#ff4f8b', '#ffc27a'], ground: '#0c0d0e', fog: 0x2a1233, near: 24, far: 80, sun: [0xffe2c8, 3.0], hemi: .35, rim: .9, exp: 1.35, lvl: 1, win: .9, bld: 0x120c1a, grass: 0x0e0b10, rough: .34, soft: '#fff6ea' },
+  night: { sky: ['#02030a', '#0a1030', '#1c1840', '#34224a'], ground: '#07060a', fog: 0x0a0818, near: 20, far: 70, sun: [0x7f94d6, .8], hemi: .15, rim: .6, exp: 1.5, lvl: 1.4, win: 1.4, bld: 0x0b0a14, grass: 0x07060a, rough: .26, soft: '#9bb0ff' },
+};
+const envCache = {}, skyCache = {};
+function gradTex(m, w, h, equirect) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, h), st = MODES[m].sky;
+  if (equirect) { st.forEach((col, i) => gr.addColorStop(i * .16, col)); gr.addColorStop(.5, st[3]); gr.addColorStop(.52, MODES[m].ground); gr.addColorStop(1, '#000'); }
+  else st.forEach((col, i) => gr.addColorStop(i / 3, col));
+  g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  if (equirect) { g.fillStyle = MODES[m].soft; g.globalAlpha = m === 'day' ? 1 : .8; g.fillRect(90, 40, 60, 14); g.fillRect(330, 52, 90, 10); g.globalAlpha = 1; }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function skyEnvironment(m) {
+  if (envCache[m]) return envCache[m];
+  const tex = gradTex(m, 512, 256, true); tex.mapping = THREE.EquirectangularReflectionMapping;
+  const pm = new THREE.PMREMGenerator(renderer), env = pm.fromEquirectangular(tex).texture; tex.dispose(); pm.dispose(); return (envCache[m] = env);
 }
 function noiseTexture(w, h, base, spread) {
   const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'), im = g.createImageData(w, h);
@@ -79,11 +91,6 @@ function noiseTexture(w, h, base, spread) {
 }
 const shade = (m) => { m.castShadow = true; m.receiveShadow = true; return m; };
 // A dusk city, wet asphalt and glowing street lamps: the vehicle sits in a scene that gives its lights and paint something to do.
-function sunsetSky() {
-  const c = document.createElement('canvas'); c.width = 8; c.height = 256; const g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 256);
-  gr.addColorStop(0, '#120a24'); gr.addColorStop(.45, '#5a1f5c'); gr.addColorStop(.7, '#ff4f8b'); gr.addColorStop(.86, '#ff8a3d'); gr.addColorStop(1, '#ffc27a');
-  g.fillStyle = gr; g.fillRect(0, 0, 8, 256); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
-}
 function windowsTexture() {
   const c = document.createElement('canvas'); c.width = 64; c.height = 128; const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, 64, 128);
   for (let y = 4; y < 124; y += 8) for (let x = 4; x < 60; x += 8) if (Math.random() < .42) { g.fillStyle = Math.random() < .2 ? '#ff7ab0' : '#ffd9a0'; g.fillRect(x, y, 4, 5); }
@@ -91,16 +98,38 @@ function windowsTexture() {
 }
 function setVehicle(kind) {
   if (truck.v) truck.vg.remove(truck.v.group);
-  truck.v = buildVehicle(kind, T); truck.vg.add(truck.v.group); truck.v.setState(truck.cls || 'ok');
+  truck.v = buildVehicle(kind, T); truck.vg.add(truck.v.group); truck.v.setState(truck.cls || 'ok'); truck.v.setLevel(truck.lvl ?? 1);
   if (truck.title) truck.title.position.y = truck.v.height + .7;
 }
+function palm() {
+  const p = new THREE.Group(), bark = new THREE.MeshStandardMaterial({ color: 0x6b5238, roughness: .95 }), leaf = new THREE.MeshStandardMaterial({ color: 0x2f7a2a, roughness: .7, side: THREE.DoubleSide });
+  const H = 6.5 + Math.random() * 2.5, segs = 8; let x = 0, y = 0;
+  for (let i = 0; i < segs; i++) { const h = H / segs, c = new THREE.Mesh(new THREE.CylinderGeometry(.2 - i * .012, .22 - i * .012, h * 1.05, 8), bark); c.position.set(x, y + h / 2, 0); c.rotation.z = -.05 - i * .01; c.castShadow = true; p.add(c); x += Math.sin(.07) * h; y += h; }
+  for (let k = 0; k < 11; k++) {
+    const geo = new THREE.PlaneGeometry(3.1, .55, 10, 1), pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) { const u = (pos.getX(i) + 1.55) / 3.1; pos.setY(i, pos.getY(i) * (1 - u * .7) - u * u * 1.5); pos.setX(i, u * 3.0); }
+    geo.computeVertexNormals(); const f = new THREE.Mesh(geo, leaf); f.position.set(x, y, 0); f.rotation.order = 'YXZ'; f.rotation.set(0, (k / 11) * Math.PI * 2, 0); f.rotateZ(.2 + (k % 3) * .12); f.castShadow = true; p.add(f);
+  }
+  return p;
+}
+function setMode(m) {
+  const M = MODES[m]; if (!M || !renderer) return; truck.mode = m;
+  scene.environment = skyEnvironment(m); const u = scene.userData;
+  u.sun.color.setHex(M.sun[0]); u.sun.intensity = M.sun[1]; u.hemi.intensity = M.hemi; u.rim.intensity = M.rim; renderer.toneMappingExposure = M.exp;
+  truck.sky = skyCache[m] ||= gradTex(m, 8, 256, false);
+  truck.roadM.roughness = M.rough; truck.groundM.color.setHex(M.grass);
+  for (const [mt, base] of truck.lampMats) mt.opacity = base * Math.min(1, M.lvl); if (truck.headMat) truck.headMat.emissiveIntensity = .4 + 2.8 * Math.min(1, M.lvl);
+  for (const b of truck.bld) { b.color.setHex(M.bld); b.emissiveIntensity = M.win; }
+  truck.lvl = M.lvl; truck.v?.setLevel(M.lvl);
+}
 function buildTruck() {
-  const g = groups.A; truck.dash = []; truck.vg = new THREE.Group(); g.add(truck.vg); truck.sky = sunsetSky();
-  setVehicle(truck.kind || 'pickup');
+  const g = groups.A; truck.dash = []; truck.vg = new THREE.Group(); g.add(truck.vg); truck.bld = []; truck.lampMats = [];
+  setVehicle(truck.kind || 'raptor');
   // wet asphalt: dark, glossy, so the sky and the lamps reflect in it
-  const road = new THREE.Mesh(new THREE.PlaneGeometry(90, 6.4), new THREE.MeshStandardMaterial({ map: noiseTexture(256, 64, 30, 20), roughness: .34, metalness: .15, envMapIntensity: .9 }));
+  truck.roadM = new THREE.MeshStandardMaterial({ map: noiseTexture(256, 64, 30, 20), roughness: .34, metalness: .15, envMapIntensity: .9 });
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(90, 6.4), truck.roadM);
   road.rotation.x = -Math.PI / 2; road.receiveShadow = true; g.add(road);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 120), new THREE.MeshStandardMaterial({ color: 0x0e0b10, roughness: .95 })); ground.rotation.x = -Math.PI / 2; ground.position.y = -.02; ground.receiveShadow = true; g.add(ground);
+  truck.groundM = new THREE.MeshStandardMaterial({ color: 0x0e0b10, roughness: .95 }); const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 120), truck.groundM); ground.rotation.x = -Math.PI / 2; ground.position.y = -.02; ground.receiveShadow = true; g.add(ground);
   for (const z of [3.35, -3.35]) g.add(shade(new THREE.Mesh(new THREE.BoxGeometry(90, .14, .3), new THREE.MeshStandardMaterial({ color: 0x3a3b3c, roughness: .8 }))).translateY(.07).translateZ(z));
   for (const z of [2.7, -2.7]) { const e = new THREE.Mesh(new THREE.PlaneGeometry(90, .12), new THREE.MeshStandardMaterial({ color: 0xe8e2d6, roughness: .45, emissive: 0x332e26 })); e.rotation.x = -Math.PI / 2; e.position.set(0, .012, z); g.add(e); }
   for (let i = 0; i < 12; i++) { const d = new THREE.Mesh(new THREE.PlaneGeometry(2.2, .16), new THREE.MeshStandardMaterial({ color: 0xf3ecdc, roughness: .4, emissive: 0x3a352a })); d.rotation.x = -Math.PI / 2; d.position.set(i * 7.5 - 45, .014, 0); g.add(d); truck.dash.push(d); }
@@ -111,14 +140,16 @@ function buildTruck() {
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(.05, .07, 5.4, 10), post); pole.position.y = 2.7; lp.add(pole);
     const arm = new THREE.Mesh(new THREE.BoxGeometry(.06, .06, 1.1), post); arm.position.set(0, 5.35, z > 0 ? -.5 : .5); lp.add(arm);
     const hd = new THREE.Mesh(new THREE.BoxGeometry(.5, .08, .22), head); hd.position.set(0, 5.3, z > 0 ? -1.0 : 1.0); lp.add(hd);
-    const hl = glow(0xffb060, 3.2, .75); hl.position.copy(hd.position).setY(5.2); lp.add(hl);
+    const hl = glow(0xffb060, 3.2, .75); hl.position.copy(hd.position).setY(5.2); lp.add(hl); truck.lampMats.push([hl.material, .75]);
     const pool = new THREE.Mesh(new THREE.PlaneGeometry(5, 5), new THREE.MeshBasicMaterial({ map: hl.material.map, color: 0xffa050, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: .35 }));
-    pool.rotation.x = -Math.PI / 2; pool.position.set(0, .02, z > 0 ? -1.4 : 1.4); lp.add(pool); g.add(lp); truck.dash.push(lp);
+    pool.rotation.x = -Math.PI / 2; pool.position.set(0, .02, z > 0 ? -1.4 : 1.4); lp.add(pool); truck.lampMats.push([pool.material, .35]); truck.headMat = head; g.add(lp); truck.dash.push(lp);
   }
+  // palms along the verge; they scroll with the road
+  for (let i = 0; i < 6; i++) for (const z of [-1, 1]) { const p = palm(); p.position.set(i * 15 - 45 + (z > 0 ? 7 : 2), 0, z * (10 + (i % 3) * 1.6)); p.rotation.y = i * 1.7 + z; g.add(p); truck.dash.push(p); }
   // skyline: lit-window towers behind the far kerb
   const wt = windowsTexture(); let x = -70;
   while (x < 70) { const w = 5 + Math.random() * 7, hgt = 14 + Math.random() * 34, m = new THREE.Mesh(new THREE.BoxGeometry(w, hgt, 6), new THREE.MeshStandardMaterial({ color: 0x120c1a, roughness: .8, emissive: 0xffffff, emissiveMap: wt, emissiveIntensity: .9 }));
-    m.position.set(x + w / 2, hgt / 2, -42 - Math.random() * 8); g.add(m); x += w + .6 + Math.random() * 2; }
+    m.position.set(x + w / 2, hgt / 2, -42 - Math.random() * 8); g.add(m); truck.bld.push(m.material); x += w + .6 + Math.random() * 2; }
   truck.title = null;
 }
 function setTitle(text) {
@@ -186,7 +217,7 @@ function frame(dt) {
   $('legend').textContent = lg[S.view]; const b = $('banner'); b.textContent = txt; b.className = 'banner ' + cls;
   const w = $('stage').clientWidth, h = $('stage').clientHeight; if (renderer.domElement.width !== w * devicePixelRatio) { renderer.setPixelRatio(devicePixelRatio); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
   const A = S.view === 'A';
-  scene.background = A ? truck.sky : scene.userData.bg; scene.fog.color.setHex(A ? 0x2a1233 : T.bg); scene.fog.near = A ? 24 : 30; scene.fog.far = A ? 80 : 70; scene.userData.grid.visible = !A;
+  const Mo = MODES[truck.mode || 'day']; scene.background = A ? truck.sky : scene.userData.bg; scene.fog.color.setHex(A ? Mo.fog : T.bg); scene.fog.near = A ? Mo.near : 30; scene.fog.far = A ? Mo.far : 70; scene.userData.grid.visible = !A;
   const tgt = S.view === 'A' ? new THREE.Vector3(0, 1.5, 0) : S.view === 'E' ? new THREE.Vector3(0, 1.5, 2) : S.view === 'C' ? new THREE.Vector3(0, 1, -2) : new THREE.Vector3(5, 1, 0);
   camera.position.set(tgt.x + cam.r * Math.sin(cam.ph) * Math.cos(cam.th), tgt.y + cam.r * Math.cos(cam.ph), tgt.z + cam.r * Math.sin(cam.ph) * Math.sin(cam.th)); camera.lookAt(tgt);
   renderer.render(scene, camera);
@@ -310,6 +341,8 @@ function wire() {
 (async () => {
   themeColours(); initContrast($('contrast')); mountHealth($('health'));
   for (const [k, n] of KINDS) { const o = document.createElement('option'); o.value = k; o.textContent = n; $('veh').append(o); }
+  for (const [k, n] of [['day', 'Day'], ['dusk', 'Dusk'], ['night', 'Night']]) { const o = document.createElement('option'); o.value = k; o.textContent = n; $('tod').append(o); }
+  $('tod').value = truck.mode || 'day'; $('tod').onchange = () => { if (glOK) setMode($('tod').value); };
   $('veh').onchange = () => { truck.kind = $('veh').value; if (glOK) setVehicle(truck.kind); };
   mountNav($('topnav'), 'flightdeck').then((m) => { for (const f of m.modules.find((x) => x.id === 'explain')?.facts.formats || []) { const o = document.createElement('option'); o.value = f; o.textContent = f; $('fmt').append(o); } });
   for (const [k, t] of VIEWS) { const b = document.createElement('button'); b.className = 'ghost'; b.dataset.v = k; b.textContent = `${k} ${t}`; b.setAttribute('aria-pressed', k === S.view); $('views').append(b); }
