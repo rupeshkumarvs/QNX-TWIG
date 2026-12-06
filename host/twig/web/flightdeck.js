@@ -6,6 +6,7 @@ if (new URLSearchParams(location.search).get('embed') === '1') document.body.cla
 import { token, toLogin, initContrast } from './session.js';
 import { mountNav, mountHealth } from './shell.js';
 import { buildVehicle, KINDS, glow } from './vehicles.js';
+import { Post, Mirror } from './fx.js';
 
 const $ = (id) => document.getElementById(id);
 const tok = token();
@@ -20,7 +21,7 @@ let COL = {};
 const VIEWS = [['A', 'Physical'], ['B', 'Architecture'], ['C', 'CPU / sched'], ['D', 'IPC'], ['E', 'Safety / rollback']];
 const SPEEDS = [0.25, 1, 4, 16];
 const S = { doc: null, t: 0, tmax: 1, playing: false, speed: 1, view: 'A', flat: false, sel: null, compare: false, filter: '' };
-let renderer, scene, camera, groups = {}, nodes = {}, edges = [], particles = [], labels = [], truck = {}, bars = {}, cpuRows = {}, glOK = true;
+let post, mirror, renderer, scene, camera, groups = {}, nodes = {}, edges = [], particles = [], labels = [], truck = {}, bars = {}, cpuRows = {}, glOK = true;
 const cam = { th: 0.55, ph: 1.12, r: 11 };
 
 // ---------------------------------------------------------------- data ---
@@ -48,6 +49,7 @@ const box = (w, h, d, col, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(ne
 function initGL() {
   try { renderer = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: true }); } catch { glOK = false; return; }
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.35;
+  try { post = new Post(renderer); mirror = new Mirror(); } catch { post = null; mirror = null; }
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   scene = new THREE.Scene(); scene.background = new THREE.Color(T.bg); scene.fog = new THREE.Fog(T.bg, 30, 70);
   camera = new THREE.PerspectiveCamera(50, 1, .1, 200);
@@ -117,7 +119,7 @@ function setMode(m) {
   scene.environment = skyEnvironment(m); const u = scene.userData;
   u.sun.color.setHex(M.sun[0]); u.sun.intensity = M.sun[1]; u.hemi.intensity = M.hemi; u.rim.intensity = M.rim; renderer.toneMappingExposure = M.exp;
   truck.sky = skyCache[m] ||= gradTex(m, 8, 256, false);
-  truck.roadM.roughness = M.rough; truck.groundM.color.setHex(M.grass);
+  truck.roadM.roughness = M.rough; truck.mirrorK.value = M.lvl > 0 ? .85 : .32; truck.expo = M.exp; truck.groundM.color.setHex(M.grass);
   for (const [mt, base] of truck.lampMats) mt.opacity = base * Math.min(1, M.lvl); if (truck.headMat) truck.headMat.emissiveIntensity = .4 + 2.8 * Math.min(1, M.lvl);
   for (const b of truck.bld) { b.color.setHex(M.bld); b.emissiveIntensity = M.win; }
   truck.lvl = M.lvl; truck.v?.setLevel(M.lvl);
@@ -127,9 +129,10 @@ function buildTruck() {
   setVehicle(truck.kind || 'raptor');
   // wet asphalt: dark, glossy, so the sky and the lamps reflect in it
   truck.roadM = new THREE.MeshStandardMaterial({ map: noiseTexture(256, 64, 30, 20), roughness: .34, metalness: .15, envMapIntensity: .9 });
-  const road = new THREE.Mesh(new THREE.PlaneGeometry(90, 6.4), truck.roadM);
+  truck.mirrorK = { value: .6 }; if (mirror) mirror.attach(truck.roadM, truck.mirrorK);
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(90, 6.4), truck.roadM); truck.road = road;
   road.rotation.x = -Math.PI / 2; road.receiveShadow = true; g.add(road);
-  truck.groundM = new THREE.MeshStandardMaterial({ color: 0x0e0b10, roughness: .95 }); const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 120), truck.groundM); ground.rotation.x = -Math.PI / 2; ground.position.y = -.02; ground.receiveShadow = true; g.add(ground);
+  truck.groundM = new THREE.MeshStandardMaterial({ color: 0x0e0b10, roughness: .95 }); const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 120), truck.groundM); truck.ground = ground; ground.rotation.x = -Math.PI / 2; ground.position.y = -.02; ground.receiveShadow = true; g.add(ground);
   for (const z of [3.35, -3.35]) g.add(shade(new THREE.Mesh(new THREE.BoxGeometry(90, .14, .3), new THREE.MeshStandardMaterial({ color: 0x3a3b3c, roughness: .8 }))).translateY(.07).translateZ(z));
   for (const z of [2.7, -2.7]) { const e = new THREE.Mesh(new THREE.PlaneGeometry(90, .12), new THREE.MeshStandardMaterial({ color: 0xe8e2d6, roughness: .45, emissive: 0x332e26 })); e.rotation.x = -Math.PI / 2; e.position.set(0, .012, z); g.add(e); }
   for (let i = 0; i < 12; i++) { const d = new THREE.Mesh(new THREE.PlaneGeometry(2.2, .16), new THREE.MeshStandardMaterial({ color: 0xf3ecdc, roughness: .4, emissive: 0x3a352a })); d.rotation.x = -Math.PI / 2; d.position.set(i * 7.5 - 45, .014, 0); g.add(d); truck.dash.push(d); }
@@ -140,7 +143,7 @@ function buildTruck() {
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(.05, .07, 5.4, 10), post); pole.position.y = 2.7; lp.add(pole);
     const arm = new THREE.Mesh(new THREE.BoxGeometry(.06, .06, 1.1), post); arm.position.set(0, 5.35, z > 0 ? -.5 : .5); lp.add(arm);
     const hd = new THREE.Mesh(new THREE.BoxGeometry(.5, .08, .22), head); hd.position.set(0, 5.3, z > 0 ? -1.0 : 1.0); lp.add(hd);
-    const hl = glow(0xffb060, 3.2, .75); hl.position.copy(hd.position).setY(5.2); lp.add(hl); truck.lampMats.push([hl.material, .75]);
+    const hl = glow(0xffb060, 2.2, .6); hl.position.copy(hd.position).setY(5.2); lp.add(hl); truck.lampMats.push([hl.material, .75]);
     const pool = new THREE.Mesh(new THREE.PlaneGeometry(5, 5), new THREE.MeshBasicMaterial({ map: hl.material.map, color: 0xffa050, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: .35 }));
     pool.rotation.x = -Math.PI / 2; pool.position.set(0, .02, z > 0 ? -1.4 : 1.4); lp.add(pool); truck.lampMats.push([pool.material, .35]); truck.headMat = head; g.add(lp); truck.dash.push(lp);
   }
@@ -215,12 +218,15 @@ function frame(dt) {
     C: S.doc.lanes?.available ? `Kernel-trace lanes: the thread RUNNING on each CPU at the playhead (trace covers ±${S.doc.lanes.window_ms} ms around each miss; READY/blocked states are not shown). Columns: window max ÷ budget (ledger).` : S.doc.threads ? 'MODEL thread trace: cubes on CPU slabs are RUNNING threads at the playhead.' : 'Columns: last window max ÷ budget per app (ledger). Purple > 1.', D: 'Particle rate ∝ log(real transaction count). Purple = reply latency over budget.',
     E: 'Budget vs last measured window; platform colour shows guardrail state.' };
   $('legend').textContent = lg[S.view]; const b = $('banner'); b.textContent = txt; b.className = 'banner ' + cls;
-  const w = $('stage').clientWidth, h = $('stage').clientHeight; if (renderer.domElement.width !== w * devicePixelRatio) { renderer.setPixelRatio(devicePixelRatio); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+  const w = $('stage').clientWidth, h = $('stage').clientHeight; if (renderer.domElement.width !== w * devicePixelRatio) { renderer.setPixelRatio(devicePixelRatio); renderer.setSize(w, h, false); if (post) { post.setSize(renderer.domElement.width, renderer.domElement.height); mirror.setSize(renderer.domElement.width, renderer.domElement.height); } camera.aspect = w / h; camera.updateProjectionMatrix(); }
   const A = S.view === 'A';
   const Mo = MODES[truck.mode || 'day']; scene.background = A ? truck.sky : scene.userData.bg; scene.fog.color.setHex(A ? Mo.fog : T.bg); scene.fog.near = A ? Mo.near : 30; scene.fog.far = A ? Mo.far : 70; scene.userData.grid.visible = !A;
   const tgt = S.view === 'A' ? new THREE.Vector3(0, 1.5, 0) : S.view === 'E' ? new THREE.Vector3(0, 1.5, 2) : S.view === 'C' ? new THREE.Vector3(0, 1, -2) : new THREE.Vector3(5, 1, 0);
   camera.position.set(tgt.x + cam.r * Math.sin(cam.ph) * Math.cos(cam.th), tgt.y + cam.r * Math.cos(cam.ph), tgt.z + cam.r * Math.sin(cam.ph) * Math.sin(cam.th)); camera.lookAt(tgt);
-  renderer.render(scene, camera);
+  if (post) {
+    if (S.view === 'A' && truck.road) mirror.render(renderer, scene, camera, tgt, [truck.road, truck.ground, ...(truck.vg ? [] : [])]);
+    post.render(scene, camera, { exposure: MODES[truck.mode || 'day'].exp * (S.view === 'A' ? (truck.lvl > 0 ? .85 : .66) : .5), bloom: S.view === 'A' ? (truck.lvl > 0 ? .55 : .3) : .3 });
+  } else renderer.render(scene, camera);
 }
 function cpuThreads(t) {
   groups.C.children.filter((c) => c.userData.th).forEach((c) => groups.C.remove(c));

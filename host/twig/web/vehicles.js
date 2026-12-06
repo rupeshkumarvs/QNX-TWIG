@@ -32,13 +32,21 @@ function mats(paintHex, paintRough = .28) {
 }
 const lightMat = (col, k = 3) => std({ color: col, emissive: col, emissiveIntensity: k, roughness: .2 });
 
+// polygon with rounded corners (quadratic arcs), so silhouettes read as sheet metal instead of folded paper
+function rounded(pts, r) {
+  const n = pts.length, sh = new THREE.Shape(), P = pts.map(([x, y]) => new THREE.Vector2(x, y));
+  const corner = (i) => { const c = P[i], p = P[(i + n - 1) % n], q = P[(i + 1) % n], lp = c.distanceTo(p), lq = c.distanceTo(q);
+    return [c.clone().lerp(p, Math.min(.45, r / lp)), c, c.clone().lerp(q, Math.min(.45, r / lq))]; };
+  for (let i = 0; i < n; i++) { const [a, c, b] = corner(i); if (i) sh.lineTo(a.x, a.y); else sh.moveTo(a.x, a.y); sh.quadraticCurveTo(c.x, c.y, b.x, b.y); }
+  sh.closePath(); return sh;
+}
 // extrude a side profile [[x,y],...] across the width, with softened edges
-function profile(pts, width, mat, bevel = .09) {
-  const sh = new THREE.Shape(); pts.forEach(([x, y], i) => (i ? sh.lineTo(x, y) : sh.moveTo(x, y)));
+function profile(pts, width, mat, bevel = .09, r = .3) {
+  const sh = rounded(pts, r);
   const g = new THREE.ExtrudeGeometry(sh, { depth: width - bevel * 2, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 4, curveSegments: 10 });
   g.translate(0, 0, -(width - bevel * 2) / 2); return shade(new THREE.Mesh(g, mat));
 }
-function panel(pts, mat) { const sh = new THREE.Shape(); pts.forEach(([x, y], i) => (i ? sh.lineTo(x, y) : sh.moveTo(x, y))); return new THREE.Mesh(new THREE.ShapeGeometry(sh), mat); }
+function panel(pts, mat) { const sh = rounded(pts, .1); return new THREE.Mesh(new THREE.ShapeGeometry(sh), mat); }
 function box(w, h, d, mat, x, y, z) { const m = shade(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)); m.position.set(x, y, z); return m; }
 
 // wheel with tread lugs, dark beadlock rim, bolts and a hub; `side` is +1 / -1 (which way is outward)
@@ -73,9 +81,18 @@ function sensors(g, M, o) {
 }
 
 function lamp(g, x, y, z, w, h, d, col, k, size) { const m = shade(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), lightMat(col, k))); m.position.set(x, y, z); g.add(m); if (size) { const s = glow(col, size, .65); s.position.set(x + (x > 0 ? .08 : -.08), y, z); g.add(s); } return m; }
+// a soft additive cone of light in the air in front of a lamp; fades to nothing along its length
+function beamMesh() {
+  const geo = new THREE.ConeGeometry(2.1, 11, 28, 1, true); geo.translate(0, -5.5, 0); geo.rotateZ(Math.PI / 2);
+  const pos = geo.attributes.position, col = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) { const k = Math.max(0, 1 - pos.getX(i) / 11) ** 1.6; col.set([k, k * .93, k * .8], i * 3); }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: .05, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+  m.userData.beam = .05; m.renderOrder = 2; return m;
+}
 function headlights(g, x, ys, zs, power = 70) {
   const out = [];
-  for (const z of zs) { const sp = new THREE.SpotLight(0xfff0d8, power, 28, .5, .7, 1.4); sp.position.set(x, ys, z); sp.userData.base = power; sp.target.position.set(x + 12, 0, z * .6); g.add(sp, sp.target); out.push(sp); }
+  for (const z of zs) { const beam = beamMesh(); beam.position.set(x, ys, z); g.add(beam); const sp = new THREE.SpotLight(0xfff0d8, power, 28, .5, .7, 1.4); sp.position.set(x, ys, z); sp.userData.base = power; sp.target.position.set(x + 12, 0, z * .6); g.add(sp, sp.target); out.push(sp); }
   return out;
 }
 
@@ -239,9 +256,13 @@ export function buildVehicle(kind, T) {
   const v = (BUILD[kind] || pickup)();
   const [uw, ud] = v.underglowW, ugM = new THREE.MeshBasicMaterial({ map: glowTexture(), color: T.coral, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: .95 });
   const ug = new THREE.Mesh(new THREE.PlaneGeometry(uw * 1.5, ud * 1.9), ugM); ug.rotation.x = -Math.PI / 2; ug.position.set(0, .03, 0); v.g.add(ug);
+  const sc = document.createElement('canvas'); sc.width = sc.height = 128; const sg = sc.getContext('2d'), sr = sg.createRadialGradient(64, 64, 8, 64, 64, 64);
+  sr.addColorStop(0, 'rgba(0,0,0,.85)'); sr.addColorStop(.6, 'rgba(0,0,0,.45)'); sr.addColorStop(1, 'rgba(0,0,0,0)'); sg.fillStyle = sr; sg.fillRect(0, 0, 128, 128);
+  const cs = new THREE.Mesh(new THREE.PlaneGeometry(uw * 1.18, ud * 1.5), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+  cs.rotation.x = -Math.PI / 2; cs.position.y = .02; cs.renderOrder = 1; v.g.add(cs);   // contact shadow: grounds the wheels and body
   const pl = new THREE.PointLight(T.coral, 7, 7, 1.6); pl.position.set(0, .35, 0); v.g.add(pl);
   const state = { ok: T.coral, warn: T.warn, bad: T.bad }; let lvl = 1;
-  v.g.traverse((o) => { if (o.isSpotLight) o.intensity = o.userData.base * lvl; });
+  v.g.traverse((o) => { if (o.isSpotLight) o.intensity = o.userData.base * lvl; if (o.userData.beam) o.material.opacity = o.userData.beam * Math.min(1, lvl); });
   return {
     group: v.g, height: v.height, wheels: v.wheels, lidar: v.lidar,
     setState(cls) {
@@ -249,7 +270,7 @@ export function buildVehicle(kind, T) {
       v.led.forEach((m) => { m.color.setHex(c); m.emissive.setHex(c); });
     },
     setLevel(k) {   // 0 = full daylight (lamps barely visible), 1 = dusk, 1.4 = night
-      lvl = k; v.g.traverse((o) => { if (o.isSpotLight) o.intensity = o.userData.base * (.15 + .85 * k); }); ugM.userData.k = k;
+      lvl = k; v.g.traverse((o) => { if (o.isSpotLight) o.intensity = o.userData.base * (.15 + .85 * k); if (o.userData.beam) o.material.opacity = o.userData.beam * Math.min(1, k); }); ugM.userData.k = k;
     },
     tick(dt, sp, clock) {
       v.wheels.forEach((w) => { w.rotation.z -= (dt * 6 * sp) / w.userData.r; });
