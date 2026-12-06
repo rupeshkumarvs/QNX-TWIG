@@ -27,3 +27,5 @@ body.deck{height:100vh;padding-bottom:0;display:grid;grid-template-rows:auto aut
 @media(max-width:860px){.deckmain{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) 30vh}#side{border-left:0;border-top:1px solid var(--line)}.views{margin-left:0}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 [hidden]{display:none!important}
+body.deck.embed>.top,body.deck.embed>.skip{display:none}
+body.deck.embed{grid-template-rows:auto minmax(0,1fr) auto;background:transparent}

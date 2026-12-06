@@ -72,7 +72,7 @@ def test_pages_routes_and_the_api_gate():
             assert code == 200 and h["Content-Type"].startswith("text/html"), path
             assert marks[path] in body, path
             csp = h["Content-Security-Policy"]
-            assert "frame-ancestors 'none'" in csp and "script-src 'self'" in csp and h["Referrer-Policy"] == "no-referrer"
+            assert "frame-ancestors 'self'" in csp and "script-src 'self'" in csp and h["Referrer-Policy"] == "no-referrer"
             assert name.endswith(".html")
         # the landing page and the sign-in page never carry the console
         assert b'id="topnav"' not in get(base, "/")[2] and b'id="topnav"' not in get(base, "/login")[2]

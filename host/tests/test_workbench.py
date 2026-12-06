@@ -530,3 +530,15 @@ def test_explain_cli_and_api_and_mcp(tmp_path):
     finally:
         S.engine.stop()
         S.store.close()
+
+
+def test_portability_and_faults_are_console_views_behind_sign_in():
+    from twig.server import Api
+    api = Api(type("S", (), {"engine": None, "identity": type("I", (), {"can": lambda s, u, p: True})()})())
+    user = {"name": "t", "scopes": [], "perms": []}
+    st, r = api.handle("POST", "/api/deck/port", {}, {"text": "#include <sys/neutrino.h>\nint main(){fork();}"}, user)
+    assert st == 200 and r["rules"] >= 14 and r["findings"]
+    assert api.handle("POST", "/api/deck/port", {}, {"text": " "}, user)[0] == 400
+    st, f = api.handle("GET", "/api/deck/faults", {}, {}, user)
+    assert st == 200 and f["supervisor"]["verdict"] == "PASS" and "fusion_overrun" in f["catalog"]
+    assert api.handle("GET", "/api/deck/faults", {}, {}, None)[0] == 401

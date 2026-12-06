@@ -675,3 +675,8 @@ body.page-console::before{opacity:.9}
 @media (max-width:860px){.page-console .layout{padding:12px}}
 .top .crumb{display:none}.topnav a,.topnav button{white-space:nowrap}
 .page-console .side h2{color:var(--muted);opacity:1;filter:none}
+.wb{display:grid;gap:12px}.wb textarea{width:100%;font:12.5px/1.5 var(--mono)}.wb .row{display:flex;gap:10px;align-items:center}
+.deckframe{width:100%;height:calc(100vh - 250px);min-height:520px;border:1px solid var(--line-2);border-radius:10px;background:var(--bg)}
+.wb table{width:100%}
+main:has(.deckframe) .console-head,main:has(.deckframe) .intent{display:none}
+.deckframe{height:calc(100vh - 150px)}

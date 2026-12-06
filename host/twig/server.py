@@ -89,6 +89,15 @@ class Api:
             return 401, {"error": "sign in with a token from `twig user add`"}
         self.presence[user["name"]] = time.time()
         can = lambda p: S.identity.can(user, p)  # noqa: E731
+        if path == "/api/deck/port" and method == "POST":
+            from . import portability
+            text = str(body.get("text", ""))
+            if not text.strip() or len(text) > 200_000:
+                return 400, {"error": "paste C/C++ source or a build file (up to 200 kB)"}
+            name = "pasted.mk" if body.get("kind") == "build" else "pasted.c"
+            return 200, {"findings": portability.scan_text(name, text), "rules": len(portability.RULES)}
+        if path == "/api/deck/faults" and method == "GET":
+            return 200, self._faults()
         if path.startswith("/api/deck/") and method == "GET":
             return self._deck(path[len("/api/deck/"):], query)
         if path in ("/api/geo", "/api/geo/here"):
@@ -240,6 +249,14 @@ class Api:
             except GeoError as e:
                 return 422, {"error": str(e)}
         return 405 if path == "/api/geo" else 404, {"error": "no such endpoint"}
+
+    _fault_check = None
+
+    def _faults(self):
+        from . import faults
+        if Api._fault_check is None:
+            Api._fault_check = faults.check_supervisor()      # exhaustive model check; same answer every time, so computed once
+        return {"catalog": {k: (v if isinstance(v, (str, int, float)) else str(v)) for k, v in faults.CATALOG.items()}, "supervisor": Api._fault_check}
 
     def _deck(self, sub, query):
         """Flight Deck (read-only). Sources are chosen by id from a server-built list, never by path."""
@@ -409,7 +426,7 @@ def make_handler(api: Api):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; "
-                             "script-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; "
+                             "script-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'self'; "
                              "base-uri 'none'; form-action 'self'")
             self.send_header("Referrer-Policy", "no-referrer")
             self.end_headers()

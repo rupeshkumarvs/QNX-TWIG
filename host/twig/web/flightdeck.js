@@ -2,6 +2,7 @@
 // Every number shown comes from that document; the document says where it came from (provenance).
 // Decorative motion (truck wheels, IPC particles) is labelled illustrative and never carries data.
 import * as THREE from './three.module.min.js';
+if (new URLSearchParams(location.search).get('embed') === '1') document.body.classList.add('embed');
 import { token, toLogin, initContrast } from './session.js';
 import { mountNav, mountHealth } from './shell.js';
 
