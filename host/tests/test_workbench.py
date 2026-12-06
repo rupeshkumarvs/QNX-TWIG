@@ -229,9 +229,7 @@ def test_sources_are_ids_not_paths():
 
 def test_deck_api_requires_a_token_and_serves_replays(tmp_path):
     from twig.server import serve
-    from twig.sim import SimTwigd
     from twig.system import System
-    from twig.target import Target
     os.environ["TWIG_HOME"], os.environ["TWIG_DB"] = str(tmp_path), str(tmp_path / "t.db")
     S = System()
     tok = S.identity.add_user("ana", ["approver"])

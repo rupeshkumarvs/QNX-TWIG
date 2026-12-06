@@ -8,7 +8,7 @@ Frames hold only fields that exist in the source; a missing measurement is null,
 """
 from __future__ import annotations
 import gzip, json, pathlib
-from . import ledger, ipc, vehicle, contract as ctr, kev, schedmodel, spine, investigate
+from . import ledger, ipc, vehicle, kev, schedmodel, spine, investigate
 
 
 def _read(p: pathlib.Path):

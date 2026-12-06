@@ -135,7 +135,6 @@ function frame(dt) {
   camera.position.set(tgt.x + cam.r * Math.sin(cam.ph) * Math.cos(cam.th), tgt.y + cam.r * Math.cos(cam.ph), tgt.z + cam.r * Math.sin(cam.ph) * Math.sin(cam.th)); camera.lookAt(tgt);
   renderer.render(scene, camera);
 }
-let thr = [];
 function cpuThreads(t) {
   groups.C.children.filter((c) => c.userData.th).forEach((c) => groups.C.remove(c));
   if (S.doc.lanes?.available) {
