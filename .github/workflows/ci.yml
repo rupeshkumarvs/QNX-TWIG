@@ -25,9 +25,18 @@ jobs:
           make -C target PLATFORM=linux-sim SAN=1 OUT=build/linux-sim-san -j"$(nproc)"
           make -C target PLATFORM=linux-sim SAN=1 OUT=build/linux-sim-san check
 
+  guard:
+    # repository guardrails: DOM sinks, same-origin assets, stdlib-only host core, no weights/secrets, AGENTS.md budget, fresh repo map
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - run: python scripts/guard.py
+
   host:
     runs-on: ubuntu-latest
-    needs: target-linux-sim
+    needs: [target-linux-sim, guard]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

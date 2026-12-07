@@ -307,7 +307,7 @@ async function load(id) {
   const p = $('prov'); p.textContent = PROV[d.provenance] || d.provenance; p.className = 'prov ' + d.provenance; p.title = d.disclaimer || d.source;
   $('ledger').textContent = d.ledger ? `ledger ${d.ledger.ok ? '✓ chain verified' : '✗ CHAIN BROKEN'} · ${d.ledger.events} events` : 'no ledger (model)';
   document.body.dataset.provenance = d.provenance; document.body.dataset.frames = d.frames.length; document.body.dataset.misses = missMarks().length;
-  runInfo(); if (glOK) buildArch(); $('chain').innerHTML = '<li class="muted">Select a deadline miss (“miss ▶”).</li>';
+  runInfo(); if (glOK) buildArch(); $('chain').replaceChildren(Object.assign(document.createElement('li'), { className: 'muted', textContent: 'Select a deadline miss (“miss ▶”).' }));
 }
 function runInfo() {
   const m = S.doc.manifest, d = $('detail'); d.textContent = ''; if (!m) { d.textContent = S.doc.disclaimer || 'Click a process, thread or marker.'; return; }
