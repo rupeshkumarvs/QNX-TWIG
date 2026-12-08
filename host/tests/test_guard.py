@@ -57,6 +57,7 @@ def test_agents_budget_rule(tmp_path):
 
 
 def test_agents_md_names_only_commands_that_exist():
-    text = open(os.path.join(ROOT, "AGENTS.md")).read()
+    with open(os.path.join(ROOT, "AGENTS.md")) as f:
+        text = f.read()
     for script in ("scripts/guard.py", "scripts/repomap.py", "scripts/flightdeck-check.sh", "scripts/ui-exchange-check.sh"):
         assert script in text and os.path.exists(os.path.join(ROOT, script)), script

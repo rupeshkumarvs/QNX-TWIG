@@ -15,7 +15,8 @@ SECTIONS = (("host/twig/", ".py", "Host package (`python3 -m twig`)"), ("host/tw
 def purpose(root: str, rel: str) -> str:
     p = os.path.join(root, rel)
     try:
-        text = open(p, encoding="utf-8", errors="replace").read()
+        with open(p, encoding="utf-8", errors="replace") as f:
+            text = f.read()
     except OSError:
         return ""
     if rel.endswith(".py"):
@@ -59,5 +60,6 @@ if __name__ == "__main__":
     target = os.path.join(root, "docs", "REPO_MAP.md")
     fs = [f for f in guard.files(root) if f != "docs/REPO_MAP.md"]
     text = build(root, fs)
-    open(target, "w", encoding="utf-8").write(text)
+    with open(target, "w", encoding="utf-8") as f:
+        f.write(text)
     print(f"wrote docs/REPO_MAP.md ({len(text.splitlines())} lines)")

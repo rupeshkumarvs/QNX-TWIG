@@ -63,7 +63,8 @@ def from_evidence(path: str) -> dict:
            "budget": budget, "frames": frames, "markers": markers, "ipc": None, "why": None}
     tr = _find(d, "trace.txt.gz", "trace.txt")
     if tr:
-        L = _read(tr).read().splitlines()
+        with _read(tr) as f:
+            L = f.read().splitlines()
         cps = int(next((x.split()[-1] for x in L[:60] if "TRACE_CYCLES_PER_SEC" in x), 0) or 0) or int(start.get("cycles_per_sec") or 0)
         rec = ipc.reconstruct(L, cps)
         tp = kev.parse(L)

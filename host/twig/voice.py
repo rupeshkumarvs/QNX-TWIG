@@ -103,7 +103,8 @@ def piper_voices(refresh: bool = False) -> list[dict]:
     """Every Piper voice on the hub, grouped from file names like en/en_US/lessac/low/en_US-lessac-low.onnx. Cached for a day."""
     cache = os.path.join(MODELS, "piper-index.json")
     if not refresh and os.path.exists(cache) and time.time() - os.path.getmtime(cache) < 86400:
-        return json.load(open(cache))
+        with open(cache) as f:
+            return json.load(f)
     voices = {}
     for f in repo_info("rhasspy/piper-voices")["files"]:
         m = re.fullmatch(r"(\w+)/(\w+)/([\w.]+)/(\w+)/(\w+-[\w.]+-\w+)\.onnx(\.json)?", f)
@@ -114,7 +115,8 @@ def piper_voices(refresh: bool = False) -> list[dict]:
             v["files"].append(f)
     out = sorted(voices.values(), key=lambda v: (v["lang"], v["locale"], v["voice"], v["quality"]))
     os.makedirs(MODELS, exist_ok=True)
-    json.dump(out, open(cache, "w"))
+    with open(cache, "w") as f:
+        json.dump(out, f)
     return out
 
 
@@ -153,7 +155,8 @@ def installed() -> dict[str, dict]:
         for d in sorted(os.listdir(MODELS)):
             mf = os.path.join(MODELS, d, "twig-model.json")
             if os.path.exists(mf):
-                out[d] = json.load(open(mf))
+                with open(mf) as f:
+                    out[d] = json.load(f)
     return out
 
 
@@ -206,7 +209,8 @@ def pull(model_id: str, accept_license: bool = False, progress=None) -> dict:
         os.replace(part, dest)
         got.append({"file": rel, "bytes": size, "sha256": sha, "cached": False})
     rec = {**{k: v for k, v in m.items() if k != "files"}, "license_checked": info["license"], "revision": info["sha"], "files": got, "pulled_at": int(time.time())}
-    json.dump(rec, open(os.path.join(d, "twig-model.json"), "w"), indent=1)
+    with open(os.path.join(d, "twig-model.json"), "w") as f:
+        json.dump(rec, f, indent=1)
     return rec
 
 

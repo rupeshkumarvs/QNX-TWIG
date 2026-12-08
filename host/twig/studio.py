@@ -85,13 +85,13 @@ def main(c: str, rest: list[str]) -> int:
         p.add_argument("--trace")
         p.add_argument("--policy")
         o = p.parse_args(rest)
-        con = json.load(open(o.contract)) if o.contract else vehicle.contract()
+        con = json.loads(pathlib.Path(o.contract).read_text()) if o.contract else vehicle.contract()
         if o.op == "show":
             _out(con)
         elif o.op == "policy":
             sys.stdout.write(ctr.generate_policy(con))
         elif o.op == "compare":
-            r = ctr.compare_policy(con, open(o.policy).read())
+            r = ctr.compare_policy(con, pathlib.Path(o.policy).read_text())
             _out({k: v for k, v in r.items() if k != "policy"})
             return {"PASS": 0, "FAIL": 1}.get(r["verdict"], 2)
         else:
@@ -123,7 +123,7 @@ def main(c: str, rest: list[str]) -> int:
         p = _p("faults")
         p.add_argument("spec", nargs="?", help="JSON file: list of {fault,target?,expect?}; default: built-in vehicle campaign")
         o = p.parse_args(rest)
-        spec = json.load(open(o.spec)) if o.spec else [
+        spec = json.loads(pathlib.Path(o.spec).read_text()) if o.spec else [
             {"fault": "fusion_overrun", "expect": "detect"}, {"fault": "cpu_hog", "expect": "detect"},
             {"fault": "server_stall", "target": "planner_srv", "expect": "detect"},
             {"fault": "process_crash", "target": "advisor_ai", "expect": "tolerate"}]
@@ -145,7 +145,7 @@ def main(c: str, rest: list[str]) -> int:
         p.add_argument("--verify")
         o = p.parse_args(rest)
         if o.verify:
-            bad = provenance.verify_manifest(str(ROOT), json.load(open(o.verify)))
+            bad = provenance.verify_manifest(str(ROOT), json.loads(pathlib.Path(o.verify).read_text()))
             _out({"ok": not bad, "problems": bad})
             return 1 if bad else 0
         m = provenance.manifest(str(ROOT), o.artifacts, {"platform": o.platform})
@@ -175,7 +175,7 @@ def main(c: str, rest: list[str]) -> int:
         p.add_argument("--search", action="append", default=[])
         p.add_argument("--budget", type=int)
         o = p.parse_args(rest)
-        r = buildfile.audit(open(o.buildfile).read(), o.search, o.budget)
+        r = buildfile.audit(pathlib.Path(o.buildfile).read_text(), o.search, o.budget)
         _out(r)
         return {"PASS": 0, "FAIL": 1}.get(r["verdict"], 2)
     if c == "run":
@@ -230,7 +230,7 @@ def main(c: str, rest: list[str]) -> int:
         o = p.parse_args(rest)
         h = dos.build(o.path)
         if o.out:
-            open(o.out, "w").write(h)
+            pathlib.Path(o.out).write_text(h)
         else:
             sys.stdout.write(h)
         return 0
@@ -243,7 +243,7 @@ def main(c: str, rest: list[str]) -> int:
         r = exp.explain(o.path)
         text = exp.render(o.path, r, o.format)
         if o.out:
-            open(o.out, "w").write(text)
+            pathlib.Path(o.out).write_text(text)
         else:
             sys.stdout.write(text)
         return r["exit_code"]
@@ -282,10 +282,10 @@ def main(c: str, rest: list[str]) -> int:
                 print(r["blocked"], file=sys.stderr)
                 return 1
             import base64
-            open(o.out or "say.wav", "wb").write(base64.b64decode(r["audio_b64"]))
+            pathlib.Path(o.out or "say.wav").write_bytes(base64.b64decode(r["audio_b64"]))
             print(f"wrote {o.out or 'say.wav'} ({r['audio_s']} s of audio, {r['engine']} voice {r['voice']}, {r['seconds']} s to synthesise)")
         else:
-            r = vc.transcribe(open(o.arg, "rb").read(), o.lang)
+            r = vc.transcribe(pathlib.Path(o.arg).read_bytes(), o.lang)
             _out(r)
             return 1 if r.get("blocked") else 0
         return 0

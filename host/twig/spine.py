@@ -41,7 +41,8 @@ def _json(p):
 
 
 def _trace_lines(p):
-    return (gzip.open(p, "rt", errors="replace") if str(p).endswith(".gz") else open(p, errors="replace")).read().splitlines()
+    with (gzip.open(p, "rt", errors="replace") if str(p).endswith(".gz") else open(p, errors="replace")) as f:
+        return f.read().splitlines()
 
 
 def declared_execution(d: pathlib.Path):

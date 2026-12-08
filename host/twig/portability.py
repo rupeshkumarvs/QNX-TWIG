@@ -183,7 +183,8 @@ def scan_path(root: str, linux_macros=()) -> dict:
         b = os.path.basename(p)
         if os.path.splitext(p)[1] in _CODE_EXT or b in _BUILD or p.endswith((".mk", ".cmake")):
             try:
-                findings += scan_text(os.path.relpath(p, root) if os.path.isdir(root) else p, open(p, errors="replace").read())
+                with open(p, errors="replace") as fh:
+                    findings += scan_text(os.path.relpath(p, root) if os.path.isdir(root) else p, fh.read())
                 files += 1
             except OSError:
                 pass
@@ -205,7 +206,8 @@ def verify_with_qcc(finding: dict, arch: str = "gcc_ntox86_64") -> dict:
         return {"status": "unverified", "reason": "no compilable probe for this rule"}
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "p.c")
-        open(p, "w").write(body)
+        with open(p, "w") as fh:
+            fh.write(body)
         r = subprocess.run([qcc, f"-V{arch}", "-c", p, "-o", os.path.join(d, "p.o")], capture_output=True, text=True, timeout=60)
     return {"status": "confirmed-by-qcc" if r.returncode else "not-reproduced", "qcc_exit": r.returncode, "stderr": r.stderr[-300:]}
 
@@ -213,12 +215,16 @@ def verify_with_qcc(finding: dict, arch: str = "gcc_ntox86_64") -> dict:
 def apply_safe_fixes(path: str) -> list[dict]:
     """Apply only fixes marked safe (build-flag removals). Returns changes; caller reviews the diff."""
     changed = []
-    for f in scan_text(path, open(path).read()):
+    with open(path) as fh:
+        original = fh.read()
+    for f in scan_text(path, original):
         pv = f["fix_preview"]
         if pv and pv["safe"]:
-            src = open(path).read().split("\n")
+            with open(path) as fh:
+                src = fh.read().split("\n")
             src[f["line"] - 1] = SAFE_FIXES[f["rule"]][0].sub(SAFE_FIXES[f["rule"]][1], src[f["line"] - 1])
-            open(path, "w").write("\n".join(src))
+            with open(path, "w") as fh:
+                fh.write("\n".join(src))
             changed.append({"rule": f["rule"], "line": f["line"], "before": pv["before"], "after": pv["after"]})
     return changed
 

@@ -5,6 +5,12 @@ import os, platform, shutil, socket, sys, tempfile
 from . import build, spine
 
 
+def _npm_root() -> str:
+    """Where `npm i -g` installs packages ("" without npm). The pipe is closed and the child reaped."""
+    with os.popen("npm root -g 2>/dev/null") as f:
+        return f.read().strip()
+
+
 def checks(port: int = 8765) -> list[dict]:
     out = []
     add = lambda name, status, detail, fix="": out.append({"check": name, "status": status, "detail": detail, "fix": fix})
@@ -23,7 +29,7 @@ def checks(port: int = 8765) -> list[dict]:
         import playwright  # noqa: F401
         pw = True
     except ImportError:
-        pw = bool(shutil.which("npx") and os.path.isdir(os.path.join(os.popen("npm root -g 2>/dev/null").read().strip(), "playwright")))
+        pw = bool(shutil.which("npx") and os.path.isdir(os.path.join(_npm_root(), "playwright")))
     add("playwright (browser checks)", "OK" if pw else "MISSING", "headless Chromium checks" if pw else "scripts/flightdeck-check.sh cannot run", "npm i -g playwright && npx playwright install chromium")
     home = spine.home().parent
     try:

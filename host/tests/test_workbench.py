@@ -43,7 +43,8 @@ def test_ipc_reconstructs_transaction_with_line_references():
 
 
 def test_ipc_on_committed_qnx_trace():
-    L = gzip.open(QNX_T / "T/trace.txt.gz", "rt", errors="replace").read().splitlines()
+    with gzip.open(QNX_T / "T/trace.txt.gz", "rt", errors="replace") as f:
+        L = f.read().splitlines()
     r = ipc.reconstruct(L, 3593482827)
     assert r["stats"]["transactions"] > 1000 and r["unit"] == "ns"
     assert all(t["t_reply"] >= t["t_recv"] >= t["t_send"] for t in r["transactions"])
@@ -242,7 +243,8 @@ def test_deck_api_requires_a_token_and_serves_replays(tmp_path):
                 with urllib.request.urlopen(req) as x:
                     return x.status, json.loads(x.read())
             except urllib.error.HTTPError as e:
-                return e.code, json.loads(e.read())
+                with e:                                   # an HTTP error holds the open response
+                    return e.code, json.loads(e.read())
         assert get("/api/deck/sources")[0] == 401
         st, src = get("/api/deck/sources", tok)
         assert st == 200 and any(s["id"] == "model:cpu_hog" for s in src)
@@ -260,6 +262,7 @@ def test_deck_api_requires_a_token_and_serves_replays(tmp_path):
             assert b"<li><b>Ask" not in x.read()                              # the landing list is not typed into the page
     finally:
         srv.shutdown()
+        srv.server_close()
         S.engine.stop()
         S.store.close()
 
@@ -411,13 +414,15 @@ def test_spine_api_endpoints(tmp_path):
                 with urllib.request.urlopen(req) as x:
                     return x.status, json.loads(x.read())
             except urllib.error.HTTPError as e:
-                return e.code, json.loads(e.read())
+                with e:                                   # an HTTP error holds the open response
+                    return e.code, json.loads(e.read())
         st, inv = get("/api/deck/investigate?source=" + sid)
         assert st == 200 and inv["verdict"] == "DIAGNOSED"
         assert get("/api/deck/manifest?source=" + sid)[1]["provenance_class"] == "qnx-qemu"
         assert get("/api/deck/manifest?source=ev:../../..")[0] == 404
     finally:
         srv.shutdown()
+        srv.server_close()
         S.engine.stop()
         S.store.close()
 
