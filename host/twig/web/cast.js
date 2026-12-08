@@ -5,6 +5,7 @@
 // arriving now, or, in a replay, a recorded event played back in order.
 // The faint dots drifting along the lines are decoration. Nothing is invented.
 import { animate, palette } from './viz.js';
+import { skeleton } from './dom.js';
 
 let X; // { $, h, api, state, nav, openRun, calm, live }
 const cs = { onEvent: null };
@@ -68,7 +69,7 @@ const at = ([a, c, b], p) => { const q = 1 - p; return [q * q * a[0] + 2 * q * p
 export async function openCast(opts = {}) {
   const { h } = X;
   X.state.run = null; X.state.voiceRoute = null; X.nav('show-cast');
-  X.$('#view').replaceChildren(h('div', { class: 'card muted' }, 'Loading the cast…'));
+  X.$('#view').replaceChildren(skeleton('Loading the cast…'));
   let data;
   try { data = await X.api('/api/cast'); } catch (e) { X.$('#view').replaceChildren(h('div', { class: 'card' }, h('h2', {}, 'Cast'), h('p', { class: 'err' }, e.message))); return; }
   const runs = await X.api('/api/runs').catch(() => []);

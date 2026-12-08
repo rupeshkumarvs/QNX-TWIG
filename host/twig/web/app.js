@@ -5,7 +5,7 @@ import { mountPalette } from './palette.js';
 import { mountCast, openCast } from './cast.js';
 import { field, ticker, tickerSet } from './viz.js';
 import { startMotion, calm, live, valueOf } from './motion.js';
-import { $, h } from './dom.js';
+import { $, h, skeleton } from './dom.js';
 import { token, forget, whoIs, toLogin, contrast, setContrast, initContrast } from './session.js';
 const state = { token: token(), me: null, run: null, es: null, pendingConfirm: null };
 const L = { // spoken / shown phrases, per language
@@ -20,6 +20,30 @@ const APPROVE_WORDS = /\b(approve|yes approve)\b|मंज़ूर|मंजू
 const CONFIRM_WORDS = /\b(confirm|yes)\b|पुष्टि|हाँ|உறுதி|ஆம்/i;
 const lang = () => $('#lang').value;
 const t = (k, ...a) => { const v = (L[lang()] || L['en-IN'])[k]; return typeof v === 'function' ? v(...a) : v; };
+
+// ----------------------------------------------------------------- labels ---
+// Raw codes stay in class names (for colour) and in the record; people read words.
+const STATE_WORDS = { waiting_approval: 'awaiting approval', dead: 'dead letter' };
+const stateText = (s) => STATE_WORDS[s] || String(s ?? '—').replaceAll('_', ' ');
+const stateChip = (s) => h('span', { class: `state ${s}` }, stateText(s));
+// What each verdict of host/twig_analyze.py means: alpha 0.05 on the paired
+// per-block metric, and p99 latency non-inferior within 10 % of the control's.
+// [tone, glyph, headline, explanation]
+const VERDICTS = {
+  SHIP_TREATMENT: ['good', '✓', 'Ship the treatment', 'Its metric was better than the control’s across the paired blocks (p < 0.05), and its p99 latency was shown to stay within 10 % of the control’s.'],
+  BETTER_BUT_LATENCY_UNPROVEN: ['warn', '!', 'Better, latency unproven', 'Its metric was better than the control’s (p < 0.05), but its p99 latency was not shown to stay within 10 % of the control’s.'],
+  INCONCLUSIVE: ['warn', '≈', 'Inconclusive', 'The paired blocks show no significant difference in the metric (p ≥ 0.05).'],
+  INSUFFICIENT_DATA: ['warn', '…', 'Not enough data', 'Fewer than two complete pairs of blocks: no verdict can be drawn.'],
+  KEEP_CONTROL: ['bad', '✕', 'Keep the control', 'The treatment’s metric was worse than the control’s across the paired blocks (p < 0.05).'],
+  REJECT_TREATMENT_GUARDRAIL: ['bad', '✕', 'Rejected by the guardrail', 'The target’s guardrail tripped while the treatment ran, so it is rejected whatever the statistics say.'],
+  ABORTED: ['bad', '✕', 'Aborted', 'The experiment stopped before it finished; no verdict is drawn from it.'],
+};
+const verdictWords = (v) => (VERDICTS[v] ? VERDICTS[v][2] : String(v ?? '—').replaceAll('_', ' '));
+const agoS = (sec) => { const s = Math.max(0, Date.now() / 1000 - sec); return s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`; };
+const MOD = /Mac|iP(hone|ad|od)/.test(navigator.platform) ? '⌘' : 'Ctrl';
+// The tab says where you are, so several tabs and the history list stay legible.
+const TITLES = { 'show-home': 'Home', 'show-exchange': 'Exchange', 'show-cast': 'Cast', 'show-approvals': 'Approvals', 'show-graph': 'Knowledge graph', 'show-metrics': 'Metrics' };
+const setTitle = (s) => { document.title = s ? `${s} · TWIG console` : 'TWIG console · QNX'; };
 
 async function api(path, opts = {}) {
   const r = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state.token}`, ...(opts.headers || {}) } });
@@ -50,7 +74,7 @@ async function refreshHealth() {
 // Each view has an address (#/cast, #/run/ID), so a refresh, a bookmark or the
 // sign-in page's "next" brings a person back to the same place. Moving between
 // views adds a history entry; the first address on arrival replaces the bare one.
-const ROUTES = { home: 'show-home', exchange: 'show-exchange', cast: 'show-cast', graph: 'show-graph', metrics: 'show-metrics' };
+const ROUTES = { home: 'show-home', exchange: 'show-exchange', cast: 'show-cast', approvals: 'show-approvals', graph: 'show-graph', metrics: 'show-metrics' };
 const here = () => `/console${location.hash}`;
 function address(hash) {
   if (location.hash === hash) return;
@@ -70,7 +94,9 @@ function nav(id) {
   document.querySelectorAll('#topnav button').forEach((b) => b.setAttribute('aria-current', b.id === id ? 'page' : 'false'));
   const r = Object.keys(ROUTES).find((k) => ROUTES[k] === id);
   if (r) address(`#/${r}`);
+  setTitle(TITLES[id]);
 }
+const current = (id) => $(`#${id}`).getAttribute('aria-current') === 'page';
 
 // The console renders only for a token the server accepts; anyone else goes
 // to the sign-in page, which brings them back to this address afterwards.
@@ -102,13 +128,18 @@ async function loadRuns() {
   const ul = $('#runs');
   try {
     const runs = await api('/api/runs');
-    ul.replaceChildren(...(runs.length ? runs.map((r) => h('li', {}, h('button', { 'aria-current': state.run === r.id ? 'true' : 'false', onclick: () => openRun(r.id) },
-      h('span', { class: `state ${r.state}` }, r.state), ' ', r.intent.slice(0, 60), h('small', {}, `${r.kind} · ${r.channel}${r.lang ? ' · ' + r.lang : ''} · ${r.created_by.replace('user:', '')}`))))
-      : [h('li', { class: 'muted' }, 'No runs yet.')]));
+    ul.replaceChildren(...(runs.length ? runs.map((r) => h('li', {}, h('button', { 'aria-current': state.run === r.id ? 'true' : 'false', title: r.intent, onclick: () => openRun(r.id) },
+      h('span', { class: 'rt' }, r.intent.slice(0, 120)),
+      h('span', { class: 'rm' }, stateChip(r.state), `${r.kind} · ${r.channel}${r.lang ? ' · ' + r.lang : ''} · ${r.created_by.replace('user:', '')}`))))
+      : [h('li', { class: 'side-empty' }, 'No runs yet. Ask something to start one.')]));
   } catch (e) { ul.replaceChildren(h('li', { class: 'err' }, e.message)); }
 }
 async function loadApprovals() {
-  try { const a = await api('/api/approvals'); $('#ap-count').textContent = a.length; return a; } catch { return []; }
+  try {
+    const a = await api('/api/approvals'), c = $('#ap-count');
+    c.textContent = a.length; c.classList.toggle('hot', a.length > 0);
+    return a;
+  } catch { return []; }
 }
 async function loadPresence() {
   try { const p = await api('/api/presence'); $('#presence').replaceChildren(...p.map((n) => h('li', {}, n))); } catch { /* shown via health */ }
@@ -128,11 +159,14 @@ async function stream() {
   state.es = new EventSource(`/api/stream?ticket=${encodeURIComponent(ticket)}`);
   state.es.onmessage = (m) => {
     const e = JSON.parse(m.data);
-    const li = h('li', {}, h('time', {}, new Date(e.t / 1e6).toLocaleTimeString()), `${e.ev}${e.subject ? ' · ' + e.subject : ''}${e.actor ? ' · ' + e.actor : ''}${e.error ? ' · ' + e.error : ''}`);
-    $('#feed').prepend(li); while ($('#feed').children.length > 120) $('#feed').lastChild.remove();
+    const empty = $('#feed .feed-empty'); if (empty) empty.remove();
+    $('#feed').prepend(feedItem(e)); while ($('#feed').children.length > 120) $('#feed').lastChild.remove();
     dispatchEvent(new CustomEvent('twig:event', { detail: e }));   // the Cast view listens
     if (e.run && e.run === state.run) refreshSoon();
-    if (['intent', 'run_state', 'approval_requested', 'approval_decided'].includes(e.ev)) { loadRuns(); loadApprovals(); }
+    if (['intent', 'run_state', 'approval_requested', 'approval_decided', 'run_cancelled'].includes(e.ev)) {
+      loadRuns(); loadApprovals();
+      if (current('show-approvals')) approvalsView(true);
+    }
     if (e.ev === 'run_state' && e.run === state.run) speak(t(e.subject) || e.subject);
     if (e.ev === 'approval_requested' && e.run === state.run) speak(t('waiting_approval'));
   };
@@ -144,12 +178,27 @@ async function stream() {
 }
 let pending = null;
 const refreshSoon = () => { clearTimeout(pending); pending = setTimeout(() => state.run && openRun(state.run, true), 250); };
+// One journal event in the activity column. The marker's colour only groups
+// events (a person is waited on, something failed, the target was called, a
+// run finished); the text says what happened.
+const feedKind = (e) => {
+  const s = `${e.ev} ${e.subject || ''}`;
+  if (/^(approval|review)_requested/.test(e.ev)) return 'wait';
+  if (e.error || /fail|dead|reject|denied|cancel/.test(s)) return 'bad';
+  if (e.ev === 'tool_call' && String(e.subject || '').startsWith('target.')) return 'target';
+  if ((e.ev === 'run_state' && e.subject === 'succeeded') || e.ev === 'approval_decided') return 'ok';
+  return null;
+};
+const feedItem = (e) => h('li', { 'data-k': feedKind(e) },
+  h('time', {}, new Date(e.t / 1e6).toLocaleTimeString()),
+  h('span', { class: 'fe' }, e.ev), e.subject ? ` · ${e.subject}` : '', e.actor ? h('span', { class: 'fa' }, ` · ${e.actor}`) : null,
+  e.error ? h('span', { class: 'fx' }, ` · ${e.error}`) : null);
 
 // ------------------------------------------------------------------ intent ---
 $('#intent').addEventListener('submit', (e) => { e.preventDefault(); submit($('#q').value, 'text'); });
 async function submit(text, channel) {
   text = (text || '').trim(); if (!text) return flash('Type or say what you want to do.');
-  flash(''); $('#go').disabled = true; $('#view').replaceChildren(h('div', { class: 'card muted' }, 'Planning…'));
+  flash(''); $('#go').disabled = true; $('#view').replaceChildren(skeleton('Planning…'));
   try {
     const r = await api('/api/intent', { method: 'POST', body: JSON.stringify({ text, channel, lang: lang().slice(0, 2) === 'en' ? null : { 'hi-IN': 'Hindi', 'ta-IN': 'Tamil' }[lang()] }) });
     state.run = r.run.id; render(r.view); loadRuns(); $('#q').value = '';
@@ -157,38 +206,135 @@ async function submit(text, channel) {
   finally { $('#go').disabled = !state.me.perms.includes('intent'); }
 }
 async function openRun(id, quiet) {
-  state.run = id; state.voiceRoute = null; nav(null); address(`#/run/${id}`); if (!quiet) $('#view').replaceChildren(h('div', { class: 'card muted' }, 'Loading…'));
-  try { const r = await api(`/api/runs/${id}`); if (quiet) calm(() => render(r.view, r.run)); else render(r.view, r.run); } catch (err) { $('#view').replaceChildren(errorCard(err)); }
+  state.run = id; state.voiceRoute = null; nav(null); address(`#/run/${id}`); if (!quiet) $('#view').replaceChildren(skeleton('Loading…'));
+  try {
+    const r = await api(`/api/runs/${id}`);
+    if (state.run !== id) return;                      // another view or run took over while this loaded
+    setTitle(r.run && r.run.intent ? r.run.intent.slice(0, 60) : 'Run');
+    if (quiet) calm(() => render(r.view, r.run)); else render(r.view, r.run);
+  } catch (err) { $('#view').replaceChildren(errorCard(err)); }
 }
 const errorCard = (err) => h('div', { class: 'card' }, h('h2', {}, err.status === 403 ? 'Not allowed' : 'Something went wrong'), h('p', { class: 'err' }, err.message));
 
 // -------------------------------------------------------------- components ---
+// One renderer per component the server composed (host/twig/ui.py). ctx carries
+// what a renderer may need from the rest of the view: the run's steps.
+const thead = (cols) => h('thead', {}, h('tr', {}, ...cols.map((c) => h('th', { scope: 'col' }, c))));
+// A cell holding one long unbroken token (an id, a hash, JSON) may wrap
+// anywhere, so the table fits its card; other cells wrap between words.
+const LONG = /\S{26,}/;
+const SINCE = /^(since|valid at|created|when)$/i;
+function cell(v, col) {
+  if (SINCE.test(col || '') && typeof v === 'number' && v > 1e9 && v < 4e9) {     // seconds since the epoch
+    const d = new Date(v * 1000);
+    return h('td', {}, h('time', { datetime: d.toISOString(), title: d.toISOString() }, d.toLocaleString()));
+  }
+  const s = String(fmt(v));
+  return h('td', { class: LONG.test(s) ? 'brk' : null }, s);
+}
+const dataTable = (cols, rows) => h('table', {}, thead(cols), h('tbody', {}, ...rows.map((r) => h('tr', {}, ...r.map((c, i) => cell(c, cols[i]))))));
+// a field/value table is a list of named values: a grid reads faster than rows
+const kvList = (pairs) => h('dl', { class: 'kv' }, ...pairs.map(([k, v]) => { const s = String(fmt(v));
+  return h('div', {}, h('dt', {}, String(k)), h('dd', { class: LONG.test(s) ? 'brk' : null }, s)); }));
+// an argument as a person reads it (never the text "null" or "[object …]")
+const word = (v) => v === null || v === undefined ? '—' : typeof v === 'boolean' ? (v ? 'yes' : 'no')
+  : Array.isArray(v) ? (!v.length ? 'none' : v.every((x) => x === null || typeof x !== 'object') ? v.map(word).join(', ') : JSON.stringify(v))
+    : typeof v === 'object' ? JSON.stringify(v) : String(v);
+// arguments: plain values in one grid, each nested object in its own labelled grid
+function argsView(obj) {
+  const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  if (!isObj(obj)) return kvList([['value', word(obj)]]);
+  const flat = Object.entries(obj).filter(([, v]) => !isObj(v)), nested = Object.entries(obj).filter(([, v]) => isObj(v));
+  return [flat.length ? kvList(flat.map(([k, v]) => [k, word(v)])) : null,
+    ...nested.map(([k, v]) => [h('h3', { class: 'kv-h' }, k), kvList(Object.entries(v).map(([k2, v2]) => [k2, word(v2)]))])];
+}
+// A destructive button asks once more: the first press arms it for 4 s.
+function confirmButton(label, armedLabel, run) {
+  let timer = 0;
+  const b = h('button', { type: 'button', class: 'reject', onclick: () => {
+    if (timer) { clearTimeout(timer); timer = 0; b.textContent = label; b.removeAttribute('data-armed'); run(); return; }
+    b.textContent = armedLabel; b.setAttribute('data-armed', '');
+    timer = setTimeout(() => { timer = 0; b.textContent = label; b.removeAttribute('data-armed'); }, 4000);
+  } }, label);
+  return b;
+}
+const verdictTable = (rows) => h('table', {}, thead(['experiment', 'flag', 'control → treatment', 'pairs', 'Δ metric', 'p', 'p (always valid)', 'trips', 'verdict']),
+  h('tbody', {}, ...rows.map((r) => h('tr', {}, h('td', {}, r.id), h('td', {}, r.key), h('td', {}, `${r.control} → ${r.treatment}`), h('td', {}, r.pairs), h('td', {}, String(fmt(r.delta))),
+    h('td', {}, fmtP(r.p)), h('td', {}, fmtP(r.p_always_valid)), h('td', {}, r.trips), h('td', { class: `verdict ${r.verdict}` }, String(r.verdict).replaceAll('_', ' '))))));
 const R = {
-  header: (p, run) => h('div', { class: 'card' }, h('div', {}, h('span', { class: `state ${p.state}` }, p.state), ' ', h('span', { class: 'muted' }, p.subtitle)),
-    h('h1', { style: 'font-size:20px;margin:6px 0' }, p.title),
-    h('div', { class: 'row' },
-      run && run.id ? h('button', { type: 'button', class: 'ghost', onclick: () => openCast({ replay: run.id }) }, 'Replay in Cast') : null,
-      run && ['running', 'waiting_approval'].includes(p.state) && state.me.perms.includes('cancel') ? h('button', { class: 'reject', onclick: () => act(`/api/runs/${run.id}/cancel`, {}) }, 'Cancel run') : null)),
+  // what was asked, where the run is, and one segment per step
+  header: (p, run, ctx) => {
+    const steps = ctx.steps, n = steps.length, count = (...st) => steps.filter((s) => st.includes(s.state)).length;
+    const ids = (st) => steps.filter((s) => s.state === st).map((s) => s.id);
+    const waiting = ids('waiting_approval'), running = ids('running'), done = count('done');
+    const notes = [
+      waiting.length ? `${waiting.join(', ')} ${waiting.length > 1 ? 'wait' : 'waits'} for an approver` : null,
+      running.length ? `running ${running.join(', ')}` : null,
+      count('failed', 'dead') ? `${count('failed', 'dead')} failed` : null,
+      count('standby') ? `${count('standby')} on standby` : null,
+      count('skipped', 'cancelled') ? `${count('skipped', 'cancelled')} skipped or cancelled` : null,
+    ].filter(Boolean);
+    const canCancel = run && run.id && ['running', 'waiting_approval'].includes(p.state) && state.me.perms.includes('cancel');
+    return h('section', { class: 'card runhead', 'aria-label': 'Run' },
+      h('div', { class: 'rh-top' }, stateChip(p.state), h('span', { class: 'rh-meta' }, p.subtitle || '')),
+      h('h1', {}, p.title),
+      n ? h('div', { class: 'rh-progress' },
+        h('div', { class: 'rh-bar', role: 'img', 'aria-label': `Progress: ${done} of ${n} steps done` },
+          ...steps.map((s) => h('i', { class: `st-${s.state}`, title: `${s.id} · ${s.agent} · ${stateText(s.state)}` }))),
+        h('p', { class: 'rh-line' }, h('b', {}, `${done} of ${n}`), ' steps done', ...notes.map((x) => ` · ${x}`))) : null,
+      h('div', { class: 'row rh-act' },
+        run && run.id ? h('button', { type: 'button', class: 'ghost', onclick: () => openCast({ replay: run.id }) }, 'Replay in Cast') : null,
+        canCancel ? confirmButton('Cancel run', 'Click again to cancel the run', () => act(`/api/runs/${run.id}/cancel`, {})) : null));
+  },
+  // the decision point: what would happen, in words, with the exact request one click away
   approval: (p) => {
-    const can = state.me.perms.includes('approve');
+    const can = state.me.perms.includes('approve'), s = p.summary || {}, review = p.role === 'review';
+    const args = s.args || s.result || {};
+    const spec = args && args.spec && typeof args.spec === 'object' ? args.spec : null;
+    const arms = spec && ['key', 'control', 'treatment'].every((k) => spec[k] !== undefined && spec[k] !== null);
     const reason = h('input', { placeholder: 'reason (optional)', 'aria-label': 'Reason' });
-    return h('div', { class: 'card approval', role: 'region', 'aria-label': 'Approval required' },
-      h('h2', {}, p.role === 'review' ? 'Human review required' : 'Approval required'),
-      h('p', {}, h('strong', {}, p.summary.skill || ''), ' by agent ', h('strong', {}, p.summary.agent || 'verifier'), ' — ', p.summary.purpose || p.summary.review || ''),
-      h('pre', {}, JSON.stringify(p.summary.args || p.summary.result || {}, null, 1)),
-      can ? h('div', { style: 'display:flex;gap:8px' }, reason,
+    return h('section', { class: 'card approval', role: 'region', 'aria-label': 'Approval required' },
+      h('h2', {}, review ? 'Human review required' : 'Approval required'),
+      h('p', { class: 'ap-lead' }, h('code', {}, s.skill || p.step), ' by agent ', h('strong', {}, s.agent || 'verifier'), ' — ', s.purpose || s.review || ''),
+      arms ? h('div', { class: 'ap-arms' },
+        h('span', { class: 'arm' }, h('small', {}, 'flag'), h('code', {}, String(spec.key))),
+        h('span', { class: 'arm' }, h('small', {}, 'control'), h('b', {}, String(spec.control))),
+        h('span', { class: 'to', 'aria-hidden': 'true' }, '→'),
+        h('span', { class: 'arm t' }, h('small', {}, 'treatment'), h('b', {}, String(spec.treatment)))) : null,
+      argsView(args),
+      h('details', { class: 'raw' }, h('summary', {}, review ? 'The result under review (JSON)' : 'The exact request (JSON)'), h('pre', {}, JSON.stringify(args, null, 1))),
+      can ? h('div', { class: 'row ap-act' }, reason,
         h('button', { onclick: () => act(`/api/approvals/${p.id}`, { decision: 'approve', reason: reason.value }) }, 'Approve'),
         h('button', { class: 'reject', onclick: () => act(`/api/approvals/${p.id}`, { decision: 'reject', reason: reason.value }) }, 'Reject'))
-        : h('p', { class: 'muted' }, 'You can see this request but your role cannot approve it.'));
+        : h('p', { class: 'muted' }, 'You can see this request but your role cannot approve it.'),
+      h('p', { class: 'notice' }, review ? 'Approving accepts this result and the run goes on; rejecting fails the step.'
+        : 'Nothing reaches the target until a person approves. Even then, the target can still refuse the plan.'));
   },
-  error: (p) => h('div', { class: 'card', role: 'alert' }, h('strong', { class: 'err' }, `Step ${p.step} failed`), h('pre', {}, p.message)),
-  table: (p) => h('div', { class: 'card' }, h('h2', {}, p.title || ''), p.rows.length ? h('table', {}, h('thead', {}, h('tr', {}, ...p.columns.map((c) => h('th', { scope: 'col' }, c)))),
-    h('tbody', {}, ...p.rows.map((r) => h('tr', {}, ...r.map((c) => h('td', {}, fmt(c))))))) : h('p', { class: 'muted' }, 'Nothing to show.')),
-  metrics: (p) => h('div', { class: 'card' }, h('h2', {}, p.title || ''), h('div', { class: 'tiles' }, ...p.items.map((i) => h('div', { class: 'tile' }, h('div', { class: 'v' }, fmt(i.value)), h('div', { class: 'l' }, i.label))))),
-  verdicts: (p) => h('div', { class: 'card' }, h('h2', {}, 'Comparison (paired switchback blocks on the target)'), h('table', {},
-    h('thead', {}, h('tr', {}, ...['experiment', 'flag', 'control → treatment', 'pairs', 'Δ metric', 'p', 'p (always valid)', 'trips', 'verdict'].map((c) => h('th', { scope: 'col' }, c)))),
-    h('tbody', {}, ...p.rows.map((r) => h('tr', {}, h('td', {}, r.id), h('td', {}, r.key), h('td', {}, `${r.control} → ${r.treatment}`), h('td', {}, r.pairs), h('td', {}, fmt(r.delta)),
-      h('td', {}, fmtP(r.p)), h('td', {}, fmtP(r.p_always_valid)), h('td', {}, r.trips), h('td', { class: `verdict ${r.verdict}` }, r.verdict.replaceAll('_', ' '))))))),
+  error: (p) => h('div', { class: 'card fail-card', role: 'alert' }, h('h2', {}, `Step ${p.step} failed`), h('pre', {}, p.message)),
+  table: (p) => {
+    const cols = p.columns.map(String), kv = cols.length === 2 && cols[0].toLowerCase() === 'field' && cols[1].toLowerCase() === 'value';
+    return h('div', { class: 'card' }, h('h2', {}, p.title || ''),
+      !p.rows.length ? h('p', { class: 'muted' }, 'Nothing to show.') : kv ? kvList(p.rows) : dataTable(cols, p.rows));
+  },
+  metrics: (p) => h('div', { class: 'card' }, h('h2', {}, p.title || ''), h('div', { class: 'tiles' }, ...p.items.map((i) =>
+    h('div', { class: 'tile' }, h('div', { class: 'v' }, String(fmt(i.value))), h('div', { class: 'l' }, String(i.label).replaceAll('_', ' ')))))),
+  // the payoff of an experiment: the verdict in words, what it means, and the numbers behind it
+  verdicts: (p) => {
+    if (p.rows.length !== 1) return h('div', { class: 'card' }, h('h2', {}, 'Comparison (paired switchback blocks on the target)'), verdictTable(p.rows));
+    const r = p.rows[0], [tone, glyph, head, why] = VERDICTS[r.verdict] || ['warn', '•', verdictWords(r.verdict), ''];
+    const ro = (v, label, cls) => h('div', { class: cls || null }, h('b', {}, String(v)), h('span', {}, label));
+    return h('section', { class: `card verdict-card ${tone}`, 'aria-label': 'Verdict' },
+      h('h2', {}, 'Verdict · paired switchback blocks on the target'),
+      h('div', { class: 'vc-main' }, h('span', { class: 'vc-glyph', 'aria-hidden': 'true' }, glyph),
+        h('div', {}, h('p', { class: 'vc-word' }, head), h('p', { class: 'vc-code' }, `${r.verdict} · experiment ${r.id}`))),
+      h('p', { class: 'vc-arms' }, 'Flag ', h('code', {}, String(r.key ?? '—')), ': control ', h('b', {}, String(r.control ?? '—')), ', treatment ', h('b', { class: 't' }, String(r.treatment ?? '—')), '.'),
+      why ? h('p', { class: 'vc-why' }, why) : null,
+      h('div', { class: 'readouts' },
+        // coloured by the verdict, not by sign: lower is not always better
+        ro(fmt(r.delta), 'Δ metric, treatment − control', tone === 'warn' ? null : tone),
+        ro(fmtP(r.p), 'p, paired t'), ro(fmtP(r.p_always_valid), 'p, always valid'),
+        ro(fmt(r.pairs), 'paired blocks'), ro(fmt(r.trips), 'guardrail trips', r.trips ? 'bad' : null)));
+  },
   quality: (p) => h('div', { class: 'card' }, h('h2', {}, 'Data quality'), h('p', {}, `dataset ${p.dataset} · score ${p.quality.toFixed(2)}`),
     h('div', { class: 'meter', role: 'meter', 'aria-valuemin': 0, 'aria-valuemax': 1, 'aria-valuenow': p.quality, 'aria-label': 'quality' }, h('span', { style: `width:${Math.round(p.quality * 100)}%` })),
     p.review ? h('p', { class: 'err' }, p.review) : null,
@@ -200,17 +346,26 @@ const R = {
   answer: (p) => h('div', { class: 'card' }, h('h2', {}, 'Answer'), h('p', { style: 'white-space:pre-wrap' }, p.text),
     p.sources.length ? h('p', { class: 'muted' }, 'Sources: ', ...p.sources.map((s) => `[${s.id}] ${s.title}  `)) : null,
     p.invalid.length ? h('p', { class: 'err' }, `Unverified citations: ${p.invalid.join(', ')}`) : null),
-  steps: (p) => h('div', { class: 'card' }, h('h2', {}, 'Execution'), h('table', {}, h('thead', {}, h('tr', {}, ...['step', 'agent', 'skill', 'state', 'tries', 'error'].map((c) => h('th', { scope: 'col' }, c)))),
-    h('tbody', {}, ...p.steps.map((s) => h('tr', {}, h('td', {}, s.id), h('td', {}, s.agent), h('td', {}, h('code', {}, s.skill)), h('td', {}, h('span', { class: `state ${s.state}` }, s.state)), h('td', {}, s.attempts), h('td', { class: 'err' }, s.error || '')))))),
+  steps: (p) => {
+    const err = p.steps.some((s) => s.error);
+    const row = { waiting_approval: 'now', running: 'now run', failed: 'fail', dead: 'fail', pending: 'idle', standby: 'idle', skipped: 'idle', cancelled: 'idle' };
+    return h('div', { class: 'card' }, h('h2', {}, 'Execution'), h('table', { class: 'exec' }, thead(['step', 'agent', 'skill', 'state', 'tries', ...(err ? ['error'] : [])]),
+      h('tbody', {}, ...p.steps.map((s) => h('tr', { class: row[s.state] || null },
+        h('td', {}, s.id), h('td', {}, s.agent), h('td', {}, h('code', {}, s.skill)), h('td', {}, stateChip(s.state)), h('td', {}, s.attempts),
+        err ? h('td', { class: 'err brk' }, s.error || '') : null)))));
+  },
   graph: (p) => graphCard(p),
   timeline: (p) => h('div', { class: 'card' }, h('h2', {}, 'Timeline'), h('ol', {}, ...p.events.map((e) => h('li', {}, JSON.stringify(e))))),
 };
 // p-values are never shown as 0 (the analyser floors them at 1e-300)
 const fmtP = (p) => typeof p !== 'number' ? '–' : p <= 1e-300 ? '< 1e-300' : p < 1e-4 ? p.toExponential(1) : p.toPrecision(3);
-const fmt = (v) => v === null || v === undefined ? '–' : typeof v === 'number' ? (Math.abs(v) > 0 && (Math.abs(v) < 1e-3 || Math.abs(v) >= 1e6) ? v.toExponential(2) : Number.isInteger(v) ? v : v.toFixed(3)) : typeof v === 'object' ? JSON.stringify(v) : String(v);
+// at most three decimals and no trailing zeros (7.7, not 7.700)
+const fmt = (v) => v === null || v === undefined ? '–' : typeof v === 'number' ? (Math.abs(v) > 0 && (Math.abs(v) < 1e-3 || Math.abs(v) >= 1e6) ? v.toExponential(2) : Number.isInteger(v) ? v : +v.toFixed(3)) : typeof v === 'object' ? JSON.stringify(v) : String(v);
 
 function render(view, run) {
-  const out = view.components.map((c) => (R[c.type] ? R[c.type](c.props, run || { id: view.run }) : null)).filter(Boolean);
+  const sc = view.components.find((c) => c.type === 'steps');
+  const ctx = { steps: (sc && sc.props.steps) || [] };
+  const out = view.components.map((c) => (R[c.type] ? R[c.type](c.props, run || { id: view.run }, ctx) : null)).filter(Boolean);
   if (run || view.run) out.push(commentsCard(run || { id: view.run, comments: [] }));
   $('#view').replaceChildren(...out);
 }
@@ -220,10 +375,18 @@ async function act(path, body) {
   catch (e) { flash(e.status === 409 ? `Someone else decided first: ${e.message}` : e.message); }
 }
 function commentsCard(run) {
-  const ta = h('textarea', { 'aria-label': 'Comment' });
-  return h('div', { class: 'card comments' }, h('h2', {}, 'Discussion'),
-    ...(run.comments || []).map((c) => h('p', {}, h('strong', {}, c.author.replace('user:', '')), h('span', { class: 'muted' }, ` · ${new Date(c.t * 1000).toLocaleTimeString()}`), h('br'), c.text)),
-    state.me.perms.includes('comment') ? h('div', {}, ta, h('button', { onclick: () => ta.value.trim() && act(`/api/runs/${run.id}/comments`, { text: ta.value }) }, 'Comment')) : null);
+  const list = run.comments || [], can = state.me.perms.includes('comment');
+  const ta = h('textarea', { 'aria-label': 'Comment', rows: 3, placeholder: 'Add a note for everyone following this run…' });
+  const send = () => { if (ta.value.trim()) act(`/api/runs/${run.id}/comments`, { text: ta.value }); };
+  ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } });
+  return h('section', { class: 'card comments', 'aria-label': 'Discussion' }, h('h2', {}, list.length ? `Discussion (${list.length})` : 'Discussion'),
+    list.length ? h('ol', { class: 'c-list' }, ...list.map((c) => {
+      const who = String(c.author || '').replace('user:', ''), at = new Date(c.t * 1000);
+      return h('li', {}, h('span', { class: 'c-av', 'aria-hidden': 'true' }, (who[0] || '?').toUpperCase()),
+        h('div', {}, h('span', { class: 'c-who' }, who), h('time', { class: 'c-when', datetime: at.toISOString() }, at.toLocaleString()), h('p', { class: 'c-text' }, c.text)));
+    })) : h('p', { class: 'c-empty' }, can ? 'No comments yet. Notes left here stay with the run.' : 'No comments yet.'),
+    can ? h('div', { class: 'c-form' }, ta, h('div', { class: 'row' }, h('span', { class: 'c-hint' }, `${MOD} + Enter to send`),
+      h('button', { type: 'button', onclick: send }, 'Comment'))) : null);
 }
 
 // -------------------------------------------------------------- graph view ---
@@ -247,7 +410,8 @@ function graphCard(p) {
       h('circle', { cx: pos[x.id][0], cy: pos[x.id][1], r: x.id === p.focus ? 9 : 6, fill: color(x.type), stroke: 'var(--surface)', 'stroke-width': 2 }),
       h('text', { x: pos[x.id][0] + 10, y: pos[x.id][1] + 4 }, x.label.length > 28 ? x.label.slice(0, 27) + '…' : x.label))));
   return h('div', { class: 'card' }, h('h2', {}, 'Knowledge graph (currently valid facts)'),
-    h('div', { class: 'legend' }, ...types.map((ty) => h('span', {}, h('i', { style: `background:${color(ty)}` }), ty))), svg,
+    h('div', { class: 'legend' }, ...types.map((ty) => h('span', {}, h('i', { style: `background:${color(ty)}` }), ty))),
+    h('div', { class: 'graphwrap' }, svg),        // on a phone the graph keeps a legible size and scrolls sideways
     h('details', {}, h('summary', {}, `Facts as a table (${p.edges.length})`), h('table', {}, h('thead', {}, h('tr', {}, ...['subject', 'relation', 'object / value', 'memory', 'source', 'confidence'].map((c) => h('th', { scope: 'col' }, c)))),
       h('tbody', {}, ...p.edges.map((e) => h('tr', {}, h('td', {}, e.from), h('td', {}, e.rel), h('td', {}, e.to || JSON.stringify(e.value)), h('td', {}, e.memory), h('td', {}, e.source), h('td', {}, e.confidence)))))),
   );
@@ -258,7 +422,8 @@ $('#show-graph').addEventListener('click', async () => { state.run = null; state
 // changed figure counts to its new value, nothing else moves.
 let stopMetrics = null, metricsGen = 0;
 function metricsView(m) {
-  const items = [['task completion', m.task_completion_rate], ['retries', m.retries], ['dead letters', m.dead_letters], ['policy denials', m.policy_denials],
+  const rate = typeof m.task_completion_rate === 'number' ? `${Math.round(m.task_completion_rate * 100)} %` : null;
+  const items = [['task completion', rate], ['retries', m.retries], ['dead letters', m.dead_letters], ['policy denials', m.policy_denials],
     ['injection flags', m.injection_suspected], ['human decisions', m.human_interventions], ['approvals pending', m.approvals_pending], ['facts (current)', m.kg.facts_current], ['journal events', m.journal.n]]
     .map(([label, value]) => ({ label, value }));
   return { components: [{ type: 'metrics', props: { title: 'Observed behaviour (from the journal)', items } },
@@ -286,7 +451,35 @@ $('#show-metrics').addEventListener('click', async () => {
     stopMetrics = stop;
   } catch (e) { $('#view').replaceChildren(errorCard(e)); }
 });
-$('#show-approvals').addEventListener('click', async () => { const a = await loadApprovals(); if (a.length) openRun(a[0].run_id); else flash(t('none')); });
+// Approvals: the queue of everything waiting for a person, oldest first. The
+// decision itself is made on the run, where the plan, the target and the
+// evidence are on one page.
+$('#show-approvals').addEventListener('click', () => approvalsView());
+async function approvalsView(quiet) {
+  state.run = null; state.voiceRoute = null; nav('show-approvals');
+  if (!quiet) $('#view').replaceChildren(skeleton('Loading approvals…', 2));
+  let a, runs;
+  try { [a, runs] = await Promise.all([loadApprovals(), api('/api/runs').catch(() => [])]); } catch (e) { $('#view').replaceChildren(errorCard(e)); return; }
+  if (!current('show-approvals')) return;            // the person moved on while this loaded
+  const intent = new Map(runs.map((r) => [r.id, r.intent])), can = state.me.perms.includes('approve');
+  const read = (x) => { try { return JSON.parse(x.summary) || {}; } catch { return {}; } };
+  const item = (x) => {
+    const s = read(x), review = x.role === 'review';
+    return h('li', {},
+      h('div', { class: 'aq-main' },
+        h('p', { class: 'aq-what' }, h('code', {}, s.skill || x.step_id), ' ', s.purpose || s.review || ''),
+        h('p', { class: 'aq-meta' }, `${review ? 'review of' : 'approval for'} step ${x.step_id} · run “${(intent.get(x.run_id) || x.run_id).slice(0, 80)}” · asked ${agoS(x.created)}`)),
+      h('button', { type: 'button', class: can ? null : 'ghost', onclick: () => openRun(x.run_id) }, can ? 'Review and decide' : 'Open the run'));
+  };
+  const card = h('section', { class: 'card frame', 'aria-label': 'Approvals' },
+    h('span', { class: 'kicker' }, '// ', h('b', {}, 'Approvals'), ' · a person decides ', h('span', { class: 'plus', 'aria-hidden': 'true' }, '+')),
+    h('h1', { class: 'xh' }, a.length ? `${a.length} waiting for a person` : 'Nothing is waiting for a person'),
+    h('p', { class: 'muted' }, a.length
+      ? `Oldest first. Open a run to read the plan, the target and the evidence before you decide${can ? '' : '; your role can read these but not decide them'}.`
+      : 'Every step that would change what a target runs waits here for an approver. The automatic revert, held in reserve to undo a failed rollout stage, is the one exception.'),
+    a.length ? h('ol', { class: 'aq' }, ...a.map(item)) : null);
+  if (quiet) calm(() => $('#view').replaceChildren(card)); else $('#view').replaceChildren(card);
+}
 
 // ------------------------------------------------------------------- voice ---
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -384,7 +577,10 @@ async function home() {
   let tk = ticker(h, d.items, 'Live status');
   // approvals come first: a person deciding is what lets anything reach a target
   const waitText = (n) => `${n} waiting for a person · review ${n === 1 ? 'it' : 'them'}`;
-  const wait = h('button', { type: 'button', class: 'waiting', hidden: !d.waiting, onclick: () => $('#show-approvals').click() }, waitText(d.waiting || 0));
+  // one waiting: straight to it; more: the queue
+  const wait = h('button', { type: 'button', class: 'waiting', hidden: !d.waiting, onclick: async () => {
+    const a = await loadApprovals(); if (a.length === 1) openRun(a[0].run_id); else approvalsView();
+  } }, waitText(d.waiting || 0));
   const hero = h('section', { class: 'card hero frame', 'aria-label': 'Home' },
     h('div', { class: 'copy' },
       h('span', { class: 'kicker' }, '// ', h('b', {}, 'Console'), ` · ${state.me.name} · ${state.me.roles.join(', ')} `, h('span', { class: 'plus', 'aria-hidden': 'true' }, '+')),

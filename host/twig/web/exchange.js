@@ -4,6 +4,7 @@
 // and above all every field of someone else's capsule, is rendered as text.
 import { worldMap, ticker, tickerSet } from './viz.js';
 import { valueOf } from './motion.js';
+import { skeleton } from './dom.js';
 
 let X; // { $, h, api, state, flash, speak, lang, toggleVoice, voiceState, openRun, nav, calm, live }
 const LADDER = ['IMPORTED', 'INSPECTED', 'COMPATIBILITY_CHECKED', 'REPRODUCED', 'LOCALLY_VALIDATED'];
@@ -52,7 +53,7 @@ function download(filename, text) {
 
 // ------------------------------------------------------------- dashboard --
 export async function openExchange(note) {
-  view(X.h('div', { class: 'card muted' }, 'Loading Exchange…'));
+  view(skeleton('Loading Exchange…'));
   try {
     const [s, devs, geo] = await Promise.all([X.api('/api/exchange/summary'), X.api('/api/exchange/devices'), X.api('/api/geo?land=1')]);
     ex.summary = s; ex.devices = devs; ex.geo = geo;
@@ -335,7 +336,7 @@ function importCard() {
 // ---------------------------------------------------------------- detail --
 export async function openCapsule(id, note) {
   ex.focus = id;
-  view(X.h('div', { class: 'card muted' }, 'Loading capsule…'));
+  view(skeleton('Loading capsule…'));
   try {
     const d = await X.api(`/api/exchange/capsules/${id}`);
     const c = d.card, b = d.capsule, local = c.origin === 'local';

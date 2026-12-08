@@ -11,3 +11,10 @@ export const h = (tag, attrs = {}, ...kids) => {
   for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) e.append(k instanceof Node ? k : String(k));
   return e;
 };
+// A view that is still loading: the label is real text (read by screen readers
+// and by tests); the bars are decoration that shimmers until the view replaces
+// the card. It keeps the class "muted" that a plain loading card had.
+export const skeleton = (label, rows = 3) => h('div', { class: 'card skel muted', role: 'status' },
+  h('p', { class: 'skel-label', 'data-still': '' }, label),
+  h('span', { class: 'bar h', 'aria-hidden': 'true' }),
+  ...Array.from({ length: rows }, (_, i) => h('span', { class: `bar ${['m', 'l', 's'][i % 3]}`, 'aria-hidden': 'true' })));
