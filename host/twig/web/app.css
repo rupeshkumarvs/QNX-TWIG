@@ -829,3 +829,6 @@ body{padding-bottom:44px}
 /* the activity strip: each event's marker sits on its rule; the note for an empty strip spans it */
 .page-console .feed-list li::before{left:-3px;top:6px}
 .page-console .feed-list li.feed-empty{flex:1 1 auto;border:0;padding-left:0}
+/* tile cards: a value such as "20 of 20" stays on one line */
+.tiles{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.tile .v{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

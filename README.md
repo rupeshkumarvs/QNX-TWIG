@@ -20,7 +20,7 @@ ledger lets anyone re-check every step.
 
 | Built with `qcc` | Ran on QNX 8.0 | Scenarios on QNX | Rollback priority | Kernel-trace root cause | Host tests |
 |---|---|---|---|---|---|
-| SDP 8.0.6, **x86_64 and aarch64le**, 0 warnings | x86_64 VM (QEMU/KVM) and aarch64le VM (emulated) | A–K: **11 PASS**, 1 INCONCLUSIVE, 0 FAIL · T: **PASS** | **= the loop's** (pulse priority inheritance: 50 in the demo, 40 in scenario H) | `twigload` prio 60 ran **3.02 ms** of a 4.31 ms missed cycle | 229, CI green |
+| SDP 8.0.6, **x86_64 and aarch64le**, 0 warnings | x86_64 VM (QEMU/KVM) and aarch64le VM (emulated) | A–K: **11 PASS**, 1 INCONCLUSIVE, 0 FAIL · T: **PASS** | **= the loop's** (pulse priority inheritance: 50 in the demo, 40 in scenario H) | `twigload` prio 60 ran **3.02 ms** of a 4.31 ms missed cycle | 283, CI green |
 
 > **Evidence status, read this first.** The target code builds with `qcc`
 > (QNX SDP 8.0.6) for **x86_64 and aarch64le**, 0 warnings each. The demo has
@@ -42,19 +42,21 @@ ledger lets anyone re-check every step.
 
 ## Contents
 
-1. [The 60-second story (scenario H, on QNX 8.0)](#the-60-second-story-scenario-h-on-qnx-80)
-2. [What is new, and why it matters](#what-is-new-and-why-it-matters)
-3. [Architecture](#architecture)
-4. [The control laws under test](#the-control-laws-under-test)
-5. [The guardrail: a hard limit and an early warning](#the-guardrail-a-hard-limit-and-an-early-warning)
-6. [Why did the deadline miss? Kernel trace (scenario T)](#why-did-the-deadline-miss-kernel-trace-scenario-t)
-7. [Benchmarks from the QNX runs](#benchmarks-from-the-qnx-runs)
-8. [Every scenario, every run](#every-scenario-every-run)
-9. [How we brought it up on QNX: software, packages, process](#how-we-brought-it-up-on-qnx-software-packages-process)
-10. [Judge it yourself: three ways in](#judge-it-yourself-three-ways-in)
-11. [TwigBench, `twig why` and `twig gate`: the developer tools](#twigbench-twig-why-and-twig-gate-the-developer-tools)
-12. [TWIG Exchange: share an experiment with its evidence](#twig-exchange-share-an-experiment-with-its-evidence)
-13. [Status, stated plainly](#status-stated-plainly)
+1. [Flight Deck and engineering workbench](#flight-deck-and-engineering-workbench-new)
+2. [The 60-second story (scenario H, on QNX 8.0)](#the-60-second-story-scenario-h-on-qnx-80)
+3. [What is new, and why it matters](#what-is-new-and-why-it-matters)
+4. [Architecture](#architecture)
+5. [The control laws under test](#the-control-laws-under-test)
+6. [The guardrail: a hard limit and an early warning](#the-guardrail-a-hard-limit-and-an-early-warning)
+7. [Why did the deadline miss? Kernel trace (scenario T)](#why-did-the-deadline-miss-kernel-trace-scenario-t)
+8. [Benchmarks from the QNX runs](#benchmarks-from-the-qnx-runs)
+9. [Every scenario, every run](#every-scenario-every-run)
+10. [How we brought it up on QNX: software, packages, process](#how-we-brought-it-up-on-qnx-software-packages-process)
+11. [Judge it yourself: three ways in](#judge-it-yourself-three-ways-in)
+12. [TwigBench, `twig why` and `twig gate`: the developer tools](#twigbench-twig-why-and-twig-gate-the-developer-tools)
+13. [TWIG Exchange: share an experiment with its evidence](#twig-exchange-share-an-experiment-with-its-evidence)
+14. [The console: ask, approve, see](#the-console-ask-approve-see)
+15. [Status, stated plainly](#status-stated-plainly)
 
 ---
 
@@ -490,7 +492,8 @@ detail: [docs/QNX_TARGET_VERIFICATION.md](docs/QNX_TARGET_VERIFICATION.md).
 | CI job | What it checks |
 |---|---|
 | `target-linux-sim` (gcc, clang) | target C builds with `-Werror`; unit and EVT golden-vector tests; again under ASan/UBSan |
-| `host` | the 229 host tests, with resource warnings as errors |
+| `guard` | repository guardrails: no HTML sinks in the console, same-origin assets only, a stdlib-only host core, no model weights or secrets, the AGENTS.md budget, a current repo map |
+| `host` | the 283 host tests, with resource warnings as errors |
 | `twigbench-linux-sim` | scenarios A–K on linux-sim |
 | `gate` | `twig gate` through the local GitHub Action: a guarded run passes; the **committed QNX evidence** passes `--require-platform qnx`; the linux-sim evidence **fails** it (exit 1) |
 | `exchange-ui` | the console and Exchange in headless Chromium |
@@ -824,6 +827,29 @@ Sarvam and Flagsmith paths were not re-checked in the latest pass. Commands:
 
 ---
 
+## The console: ask, approve, see
+
+`scripts/console-demo.sh` serves it at <http://localhost:8765/> against a simulated target. The server
+composes every view from a fixed catalogue of components, and the browser builds it as text, never as
+HTML. Every figure comes from the server's journal, store or the target's ledger.
+
+| Where | What a person sees |
+|---|---|
+| A run | Its state, a progress bar with one segment per step, how many steps are done and what is waiting. Replay in Cast; Cancel run asks for a second press. |
+| An approval | What the agent wants to do, in words. For an experiment, the flag with its control and treatment. The request's fields as a readable grid, with the exact JSON one click away. Approve or Reject, with an optional reason. Nothing reaches the target until a person approves, and the target can still refuse. |
+| A verdict | The outcome in plain words (for example *Ship the treatment*), what decided it, and the readouts behind it: Δ metric, paired-t and always-valid p-values, paired blocks, guardrail trips. |
+| Approvals | Everything waiting for a person, oldest first, with the step, the run and how long it has waited. |
+| Discussion | Notes that stay with the run; Ctrl/⌘ + Enter sends. |
+| Activity | Journal events as they happen, marked by kind: waiting on a person, failed, reached the target, finished. |
+| Sign-in | The token can be shown to check a paste, and is masked again when it is sent. |
+
+Each view has its own address (`/console#/approvals`, `/console#/run/<id>`), so a refresh or a bookmark
+returns to it. While a view loads, its outline shows instead of an empty card. The Contrast button
+switches to high contrast, the system's reduced-motion setting stops every animation, and the layout works
+on a phone. Every view, as screenshots: [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
+
+---
+
 ## Status, stated plainly
 
 | Item | Status |
@@ -856,8 +882,9 @@ target/            C11, builds with qcc (QNX) or for linux-sim
   demo/            ecu_thermal, sensorfuse, twigload
   bench/           twigbench
   sim/             linux-sim: emulation of QNX message passing (SIMULATION)
-host/twig/         Python: TwigBench, verify, why (kev.py), gate, stats, Exchange, console
-host/tests/        the 229 host tests
+host/twig/         Python: TwigBench, verify, why (kev.py), gate, stats, Exchange, console,
+                   Flight Deck replays, workbench tools, voice agent
+host/tests/        the 283 host tests
 scripts/           evidence.sh, judge.sh, demo.sh, ci-gate.sh, gen_readme_charts.py, …
 docs/evidence/qnx/ every run fetched back from QNX 8.0, as committed evidence
 docs/evidence/sim/ the linux-sim rehearsal and Monte-Carlo studies
