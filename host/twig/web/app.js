@@ -246,7 +246,7 @@ function argsView(obj) {
   if (!isObj(obj)) return kvList([['value', word(obj)]]);
   const flat = Object.entries(obj).filter(([, v]) => !isObj(v)), nested = Object.entries(obj).filter(([, v]) => isObj(v));
   return [flat.length ? kvList(flat.map(([k, v]) => [k, word(v)])) : null,
-    ...nested.map(([k, v]) => [h('h3', { class: 'kv-h' }, k), kvList(Object.entries(v).map(([k2, v2]) => [k2, word(v2)]))])];
+    ...nested.flatMap(([k, v]) => [h('h3', { class: 'kv-h' }, k), kvList(Object.entries(v).map(([k2, v2]) => [k2, word(v2)]))])];
 }
 // A destructive button asks once more: the first press arms it for 4 s.
 function confirmButton(label, armedLabel, run) {

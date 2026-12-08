@@ -34,6 +34,30 @@ def component(type_: str, **props) -> dict | None:
     return None if errs else {"type": type_, "props": props}
 
 
+def _of(n, total):
+    """'3 of 8' when both are known, else whichever one is."""
+    return f"{n} of {total}" if n is not None and total is not None else n
+
+
+def _word(v) -> str:
+    if v is None:
+        return "—"
+    if isinstance(v, bool):
+        return "yes" if v else "no"
+    if isinstance(v, (list, tuple)):
+        return ", ".join(_word(x) for x in v) or "none"
+    if isinstance(v, dict):
+        return "{" + _brief(v, 60) + "}"
+    return str(v)
+
+
+def _brief(result, limit: int = 160) -> str:
+    """A step result as one readable line: 'key: value · key: value', cut at limit."""
+    text = (" · ".join(f"{k}: {_word(v)}" for k, v in result.items())
+            if isinstance(result, dict) else _word(result))
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
 class Composer:
     def __init__(self, sys):
         self.sys = sys
@@ -80,8 +104,8 @@ class Composer:
             w = res.get("watch")
             if w:
                 C.append(component("metrics", title="On-target progress", items=[
-                    {"label": "state", "value": w.get("state")}, {"label": "block", "value": w.get("block")},
-                    {"label": "of", "value": w.get("blocks")}, {"label": "guardrail trips", "value": w.get("trips")}]))
+                    {"label": "state", "value": w.get("state")}, {"label": "block", "value": _of(w.get("block"), w.get("blocks"))},
+                    {"label": "guardrail trips", "value": w.get("trips")}]))
             a = res.get("analyze")
             if a:
                 C.append(component("verdicts", rows=[{
@@ -108,7 +132,7 @@ class Composer:
             stages = [s for s in r["steps"] if s["skill"] in ("rollout.stage", "rollout.check", "rollout.revert")]
             C.append(component("table", title="Rollout stages", columns=["step", "state", "devices", "result"],
                                rows=[[s["id"], s["state"], ", ".join(s["args"].get("devices", [])),
-                                      json.dumps(s["result"])[:160] if s["result"] else (s["error"] or "")]
+                                      _brief(s["result"]) if s["result"] else (s["error"] or "")]
                                      for s in stages]))
             ev = res.get("evidence")
             if ev:

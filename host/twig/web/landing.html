@@ -76,7 +76,8 @@
     <h2 id="plainly-h" class="display sm">What is proven, and what is not.</h2>
     <ul class="plain">
       <li>The host software and its tests run on Linux, against the target code built for Linux and against simulated targets. A console started with <code>--sim</code> says so wherever its target appears.</li>
-      <li>The first run on real QNX hardware has not happened yet. Until it does, nothing here is QNX evidence.</li>
+      <li>The demo and its evidence ran on QNX 8.0 virtual machines: x86_64 under QEMU/KVM and aarch64le emulated. The evidence is committed in <code>docs/evidence/qnx/</code>. Timings measured in a virtual machine are not hardware timings.</li>
+      <li>QNX on real hardware, such as a Raspberry Pi 4, has not been done yet.</li>
       <li>Every figure inside the console is read from the server's journal, store or the target's ledger. None is estimated.</li>
     </ul>
   </section>

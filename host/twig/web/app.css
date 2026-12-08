@@ -684,10 +684,11 @@ html[data-contrast=more] .loop,html[data-contrast=more] .hand,html[data-contrast
 
 /* ---------- approval ---------- */
 .ap-lead{margin:0;color:var(--muted)}.ap-lead code{color:var(--text)}
-.ap-arms{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px}
-.ap-arms .arm{font:10px var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--faint)}
-.ap-arms b.t{color:var(--qnx-coral)}.ap-arms .to{color:var(--faint)}
-.kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:1px;margin:0;background:#101314;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.ap-arms{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;margin:2px 0 6px}
+.ap-arms .arm{display:inline-flex;align-items:baseline;gap:7px}
+.ap-arms small{font:10px var(--mono);text-transform:uppercase;letter-spacing:.08em;color:var(--faint)}
+.ap-arms .arm.t b{color:var(--qnx-coral)}.ap-arms .to{color:var(--faint)}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;margin:0;background:#101314;border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .kv div{background:#101314;padding:9px 12px;outline:1px solid var(--line);min-width:0}
 .kv dt{font:10px var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--faint)}
 .kv dd{margin:3px 0 0;font-size:13px;overflow-wrap:anywhere}
@@ -739,3 +740,15 @@ table.exec tr.idle td{color:var(--faint)}
 }
 html[data-contrast=more] .kv,html[data-contrast=more] .kv div,html[data-contrast=more] .aq li{background:#000}
 html[data-contrast=more] .verdict-card{background:#000}
+
+/* ---------- sign-in: token with a show/hide toggle ---------- */
+.login .field{display:flex;gap:6px}.login .field input{flex:1;min-width:0;font-family:var(--mono)}
+.login .field button{flex:none;min-width:64px}
+
+/* ---------- phone header: room for the content ---------- */
+@media (max-width:860px){
+  .top .right{gap:6px}
+  .topnav{-webkit-mask-image:linear-gradient(90deg,#000 88%,transparent);mask-image:linear-gradient(90deg,#000 88%,transparent)}
+}
+@media (pointer:coarse){#palette-btn{display:none}}
+@media (max-width:520px){#contrast{font-size:0;min-width:34px}#contrast::after{content:"◐";font-size:14px}}

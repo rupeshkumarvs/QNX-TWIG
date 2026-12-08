@@ -30,7 +30,10 @@
     </div>
     <form id="login-form" novalidate>
       <label for="token">Sign-in token</label>
-      <input id="token" type="password" autocomplete="current-password" required spellcheck="false" aria-describedby="token-hint login-err">
+      <div class="field">
+        <input id="token" type="password" autocomplete="current-password" required spellcheck="false" aria-describedby="token-hint login-err">
+        <button id="token-show" type="button" class="ghost" aria-controls="token" aria-pressed="false">Show</button>
+      </div>
       <small id="token-hint" class="muted">An administrator creates one with <code>python3 -m twig user add NAME --role approver</code>.</small>
       <button id="login-go" type="submit">Sign in</button>
     </form>

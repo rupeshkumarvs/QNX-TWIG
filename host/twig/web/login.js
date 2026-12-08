@@ -46,4 +46,9 @@ form.addEventListener('submit', async (e) => {
   go.disabled = false; go.textContent = 'Sign in';
   err.textContent = describe(res); $('#token').setAttribute('aria-invalid', 'true'); $('#token').select();
 });
+// Show or hide the token, so a pasted value can be checked before it is sent.
+const show = $('#token-show');
+const reveal = (on) => { $('#token').type = on ? 'text' : 'password'; show.setAttribute('aria-pressed', String(on)); show.textContent = on ? 'Hide' : 'Show'; };
+show.addEventListener('click', () => { reveal($('#token').type === 'password'); $('#token').focus(); });
+form.addEventListener('submit', () => reveal(false), { capture: true });
 $('#token').addEventListener('input', () => { $('#token').removeAttribute('aria-invalid'); err.textContent = ''; });
