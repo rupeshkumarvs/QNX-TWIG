@@ -68,6 +68,9 @@ function route() {
 addEventListener('popstate', () => { if (state.me) route(); });
 // The top navigation marks the current view, and the address follows it.
 function nav(id) {
+  const mainEl = document.getElementById('main');
+  if (mainEl) mainEl.dataset.view = id ? id.replace('show-', '') : 'run';
+  if (id !== 'show-approvals') $('#flash').textContent = '';
   document.querySelectorAll('#topnav button').forEach((b) => b.setAttribute('aria-current', b.id === id ? 'page' : 'false'));
   const r = Object.keys(ROUTES).find((k) => ROUTES[k] === id);
   if (r) address(`#/${r}`);
@@ -291,7 +294,12 @@ $('#show-metrics').addEventListener('click', async () => {
     stopMetrics = stop;
   } catch (e) { $('#view').replaceChildren(errorCard(e)); }
 });
-$('#show-approvals').addEventListener('click', async () => { const a = await loadApprovals(); if (a.length) openRun(a[0].run_id); else flash(t('none')); });
+$('#show-approvals').addEventListener('click', async () => { const a = await loadApprovals(); if (a.length) openRun(a[0].run_id); else {
+  nav('show-approvals'); flash('');
+  $('#view').replaceChildren(h('div', { class: 'card empty-state' }, h('h2', {}, 'Approvals'),
+    h('p', { class: 'big' }, 'Nothing is waiting for a person.'),
+    h('p', { class: 'muted' }, 'Anything that changes what a target runs stops here until an approver confirms it. Ask for a rollout from the box above and it will appear in this view.')));
+} });
 
 // ------------------------------------------------------------------- voice ---
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
