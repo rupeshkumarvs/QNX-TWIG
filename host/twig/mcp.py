@@ -111,6 +111,20 @@ class Server:
                                    "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}},
                                                    "required": ["id"]}, "annotations": {"readOnlyHint": True}},
                                   lambda a: {**_brief(sys_.engine.run(a["id"])), "view": sys_.ui.compose(a["id"])}, False)
+        self._register_explain()
+
+    def _register_explain(self):
+        from . import explain, studio
+
+        def run(a):
+            sid = a["source"]
+            if sid not in {x["id"] for x in studio.evidence_sources()} or not sid.startswith("ev:"):
+                raise TwigError("unknown source: list ids with twig deck --list")
+            path = str(studio.ROOT / sid[3:])
+            return {"format": a.get("format", "json"), "body": explain.render(path, explain.explain(path), a.get("format", "json"))}
+        self._reg("twig_explain", "Explain a deadline miss from recorded QNX evidence (deterministic, trace-referenced, INCONCLUSIVE when evidence is weak).",
+                  {"type": "object", "properties": {"source": {"type": "string", "description": "evidence source id, e.g. ev:docs/evidence/qnx/..."},
+                                                    "format": {"type": "string", "enum": list(explain.FORMATS)}}, "required": ["source"]}, run, False)
 
     def _reg(self, name, desc, schema, fn, write=False):
         for p in schema["properties"].values():

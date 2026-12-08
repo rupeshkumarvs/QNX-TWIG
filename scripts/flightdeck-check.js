@@ -1,0 +1,64 @@
+const { chromium } = require('playwright');
+const fs = require('fs');
+const [SP, B] = [process.argv[2], process.argv[3]];
+const tok = fs.readFileSync(SP + '/token.txt', 'utf8').trim();
+const bad = (m) => { console.error('ASSERT FAILED:', m); process.exitCode = 1; };
+const ok = (c, m) => (c ? console.log('ok  ', m) : bad(m));
+(async () => {
+  const br = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const page = await (await br.newContext({ viewport: { width: 1500, height: 900 } })).newPage();
+  const errs = []; page.on('pageerror', (e) => errs.push(String(e.stack||e).slice(0,300))); page.on('console', (m) => m.type() === 'error' && errs.push(m.text()));
+  await page.addInitScript((t) => localStorage.setItem('twig.token', t), tok);
+  const go = async (src) => { await page.goto(B + 'flightdeck?source=' + encodeURIComponent(src)); await page.waitForFunction(() => document.body.dataset.frames, null, { timeout: 15000 }); await page.waitForTimeout(500); };
+  await go('ev:docs/evidence/qnx/twigbench-qnx-x86_64-qemu-T/T');
+  const d = await page.evaluate(() => ({ p: document.body.dataset.provenance, m: +document.body.dataset.misses, prov: document.getElementById('prov').textContent, led: document.getElementById('ledger').textContent }));
+  ok(d.p === 'qnx-qemu' && /QEMU/.test(d.prov), 'QNX-in-QEMU evidence is labelled as QEMU, not hardware: ' + d.prov);
+  ok(/verified/.test(d.led), 'ledger chain verified in UI: ' + d.led);
+  ok(d.m >= 1, 'deadline miss present in QNX replay: ' + d.m);
+  await page.click('#nmiss'); await page.waitForTimeout(300);
+  ok((await page.textContent('#banner')).includes('MISS'), 'banner after jumping to miss: ' + (await page.textContent('#banner')));
+  ok((await page.locator('#chain li').count()) >= 3, 'causal chain populated');
+  ok(/Investigator verdict: DIAGNOSED . preemption/.test(await page.textContent('#chain')), 'investigator verdict shown with its cause class');
+  ok(/Configuration question/.test(await page.textContent('#chain')), 'priority-ordering configuration question raised');
+  ok(/twigload/.test(await page.textContent('#chain')), 'chain names the investigator culprit (twigload)');
+  await page.click('#nroll'); await page.waitForTimeout(300);
+  ok(/ROLLBACK|RESTORED/.test(await page.textContent('#banner')), 'banner after rollback jump');
+  await page.click('#views button[data-v=C]'); await page.waitForTimeout(300); ok(/Kernel-trace lanes/.test(await page.textContent('#legend')), 'CPU view shows real kernel-trace lanes');
+  ok(/qnx-qemu/.test(await page.textContent('#detail')), 'run manifest shown in the detail panel');
+  for (const v of 'ABCDE') { await page.click(`#views button[data-v=${v}]`); await page.waitForTimeout(250); await page.screenshot({ path: `${SP}/qnx-view-${v}.png` }); }
+  await page.click('#whatif'); await page.waitForFunction(() => /PROPOSAL/.test(document.getElementById('detail').textContent), null, { timeout: 15000 });
+  ok(/MODEL_ONLY_UNVERIFIED/.test(await page.textContent('#detail')), 'what-if proposes a fix and labels it model-only/unverified');
+  await page.selectOption('#fmt', 'html'); const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#dossier')]);
+  const txt = fs.readFileSync(await dl.path(), 'utf8'); ok(/Incident dossier/.test(txt) && !/<script/.test(txt) && /twigload/.test(txt), 'HTML export is a standalone page');
+  await page.selectOption('#fmt', 'sarif'); const [d2] = await Promise.all([page.waitForEvent('download'), page.click('#dossier')]);
+  ok(JSON.parse(fs.readFileSync(await d2.path(), 'utf8')).runs[0].results.length === 1, 'SARIF export carries the same single finding');
+  await page.click('#cmp'); ok(/before_rollback/.test(await page.textContent('#detail')), 'compare before/after');
+  await page.click('#mode2d'); await page.waitForTimeout(300); await page.screenshot({ path: `${SP}/qnx-2d.png` });
+  ok((await page.locator('#topnav a').count()) >= 2 && /Flight Deck/.test(await page.textContent('#topnav')), 'nav is built from /api/modules');
+  ok((await page.locator('#views button').count()) === 5, 'views are built dynamically');
+  await go('model:fusion_overrun');
+  for (const k of ['classic', 'tow', 'dump', 'fire', 'pickup']) { await page.selectOption('#veh', k); await page.waitForTimeout(900); await page.screenshot({ path: `${SP}/vehicle-${k}.png` }); }
+  ok((await page.locator('#veh option').count()) === 6, 'six vehicles selectable in the physical view');
+  await page.selectOption('#veh', 'raptor'); for (const t of ['dusk', 'night', 'day']) { await page.selectOption('#tod', t); await page.waitForTimeout(700); await page.screenshot({ path: `${SP}/time-${t}.png` }); }
+  ok((await page.textContent('#prov')).includes('MODEL'), 'model replay labelled MODEL');
+  await page.click('#nmiss'); await page.waitForTimeout(200); await page.click('#views button[data-v=C]'); await page.waitForTimeout(400); await page.screenshot({ path: `${SP}/model-C.png` });
+  // the other two pages share the chrome and list the same modules
+  await page.goto(B); await page.waitForSelector('#inside-list li b a'); 
+  ok(/Flight Deck/.test(await page.textContent('#inside-list')), 'landing lists Flight Deck from /api/modules');
+  ok(!/Loading/.test(await page.textContent('#inside-list')), 'landing list resolved');
+  await page.screenshot({ path: `${SP}/landing.png`, fullPage: true });
+  await page.goto(B + 'console'); await page.waitForSelector('#show-deck', { timeout: 10000 });
+  await page.click('#show-deck'); await page.waitForSelector('iframe.deckframe');
+  const fr = page.frameLocator('iframe.deckframe'); await fr.locator('#views button').first().waitFor({ timeout: 15000 });
+  ok(page.url().endsWith('#/deck') && (await fr.locator('#prov').count()) === 1, 'Flight Deck is a view inside the console');
+  await page.waitForTimeout(800); await page.screenshot({ path: `${SP}/console-deck.png` });
+  await page.click('#show-port'); await page.fill('.wb textarea', '#include <sys/neutrino.h>\nint main(){ fork(); return 0; }'); await page.click('.wb button');
+  await page.waitForSelector('.wb-out table'); ok(true, 'Portability Doctor is a console view');
+  await page.click('#show-faults'); await page.waitForFunction(() => /PASS|FAIL/.test(document.querySelector('.wb')?.textContent || ''));
+  ok(/PASS/.test(await page.textContent('.wb')), 'Fault laboratory is a console view and the supervisor check passes');
+  await page.click('#show-voice'); await page.waitForSelector('.wb select option[value=ta]', { state: 'attached' }); await page.fill('.wb input', 'share my last experiment'); await page.click('.wb .row .ghost');
+  await page.waitForFunction(() => /Assistant:/.test(document.querySelector('.wb-out')?.textContent || ''), null, { timeout: 15000 });
+  ok(/99|Whisper/.test(await page.textContent('.wb')) && /not installed|available/.test(await page.textContent('.wb')), 'Voice agent is a console view: languages, engine status, typed turn answered');
+  ok(errs.length === 0, 'no console errors ' + errs.join(' | '));
+  await br.close();
+})();

@@ -734,7 +734,6 @@ table.exec tr.idle td{color:var(--faint)}
 
 /* ---------- phone ---------- */
 @media (max-width:860px){
-  .status{position:static}body{padding-bottom:0}
   .aq li{flex-direction:column;align-items:stretch}
   .vc-main{align-items:flex-start}
 }
@@ -745,10 +744,88 @@ html[data-contrast=more] .verdict-card{background:#000}
 .login .field{display:flex;gap:6px}.login .field input{flex:1;min-width:0;font-family:var(--mono)}
 .login .field button{flex:none;min-width:64px}
 
-/* ---------- phone header: room for the content ---------- */
-@media (max-width:860px){
-  .top .right{gap:6px}
-  .topnav{-webkit-mask-image:linear-gradient(90deg,#000 88%,transparent);mask-image:linear-gradient(90deg,#000 88%,transparent)}
-}
-@media (pointer:coarse){#palette-btn{display:none}}
+/* ---------- narrow phones: Contrast as an icon ---------- */
 @media (max-width:520px){#contrast{font-size:0;min-width:34px}#contrast::after{content:"◐";font-size:14px}}
+/* links in the top navigation (modules that have their own page, e.g. Flight Deck) look like the route buttons */
+.topnav a{position:relative;color:var(--muted);padding:8px 10px;border-radius:6px;font:500 11px var(--mono);letter-spacing:.1em;text-decoration:none}
+.topnav a:hover{color:var(--text);background:var(--panel-2)}.topnav a[aria-current=page]{color:var(--text);background:var(--panel-2)}
+.topnav a[aria-current=page]::after{content:"";position:absolute;left:6px;right:6px;bottom:0;height:2px;border-radius:2px;background:var(--qnx-grad)}
+/* landing: live module cards */
+.inside li a{color:inherit;text-decoration:none;display:contents}.inside li .facts{display:block;margin-top:4px;font:11px var(--mono);color:var(--ok)}
+
+/* ------------------------------------------- console, matched to the landing page -- */
+/* same header, same kicker + display type, same dotted instrument field behind the work; one focused column. */
+.top .right>*{white-space:nowrap}.top button,.top a.btn{white-space:nowrap}
+.top .right{gap:10px}#signout{padding:10px 14px}
+body.page-console{background:
+  radial-gradient(circle at 1px 1px,#ff443a22 1px,transparent 1.4px) 0 0/22px 22px,transparent}
+body.page-console::before{opacity:.9}
+.page-console .layout{grid-template-columns:188px minmax(0,1fr);max-width:1480px;gap:18px;padding:22px 24px 28px}
+.page-console .feed{grid-column:1/-1;position:static;max-height:none;padding:12px 16px;order:3}
+.page-console .feed-list{display:flex;gap:18px;overflow-x:auto;margin:0;scrollbar-width:thin}
+.page-console .feed-list li{flex:0 0 260px;border:0;border-left:1px solid var(--line-2);padding:2px 0 2px 12px}
+.page-console .side{top:70px;background:transparent;border:0;border-right:1px solid var(--line);border-radius:0;padding:4px 14px 4px 0}
+.console-head{padding:6px 0 18px;border-bottom:1px solid var(--line);margin-bottom:18px;display:grid;gap:2px}
+.console-head .display{font-size:clamp(34px,3.6vw,56px);margin:10px 0 4px}
+.console-head .lede{max-width:64ch;margin:0}
+.page-console .card,.page-console .hero{background:linear-gradient(180deg,#15181acc,#101213cc);border-color:var(--line-2)}
+.page-console .intent{border-radius:10px;margin-top:2px}
+@media (max-width:1100px){.page-console .layout{grid-template-columns:minmax(0,1fr)}.page-console .side{display:none}.top .crumb{display:none}}
+@media (max-width:860px){.page-console .layout{padding:12px}}
+.top .crumb{display:none}.topnav a,.topnav button{white-space:nowrap}
+.page-console .side h2{color:var(--muted);opacity:1;filter:none}
+.wb{display:grid;gap:12px}.wb textarea{width:100%;font:12.5px/1.5 var(--mono)}.wb .row{display:flex;gap:10px;align-items:center}
+.deckframe{width:100%;height:calc(100vh - 250px);min-height:520px;border:1px solid var(--line-2);border-radius:10px;background:var(--bg)}
+.wb table{width:100%}
+main:has(.deckframe) .console-head,main:has(.deckframe) .intent{display:none}
+.deckframe{height:calc(100vh - 150px)}
+
+/* ===== World-class pass: calmer chrome, sentence-case controls, one-line footer ===== */
+.top{height:56px;gap:14px;font:500 13px var(--sans);letter-spacing:0;text-transform:none;padding:0 20px}
+.brand strong{font:700 13px var(--sans);letter-spacing:.14em}
+.topnav{margin-left:10px;gap:2px;overflow-x:auto;scrollbar-width:none;min-width:0;flex:1 1 auto}
+.topnav::-webkit-scrollbar{display:none}
+.topnav button{text-transform:none;font:500 13.5px var(--sans);letter-spacing:-.005em;padding:8px 11px;border-radius:8px;white-space:nowrap;color:var(--muted)}
+.topnav button.grp{margin-left:16px}
+.topnav button[aria-current=page]{background:#ffffff0d;color:#fff}
+.top .right{display:flex;align-items:center;gap:8px;flex:none}
+.top .right .ghost,.top .right button{font:500 12.5px var(--sans);letter-spacing:0;text-transform:none;padding:6px 11px;border-radius:8px}
+#palette-btn{display:inline-flex;gap:8px;align-items:center;color:var(--muted)}
+#palette-btn::before{content:"Search";font:500 12.5px var(--sans)}
+#who{display:none}
+button,.ghost,select{letter-spacing:0}
+form.intent button,#go,#mic{font:600 13px var(--sans);text-transform:none;letter-spacing:0}
+.kicker,.card>h2,.side h2,.feed h2{font-family:var(--mono)}
+.card{border-radius:14px;padding:20px 22px;box-shadow:0 1px 0 #ffffff08 inset,0 24px 48px -36px #000}
+th{font:600 11.5px var(--sans);letter-spacing:.02em;text-transform:none;color:var(--muted);position:sticky;top:0;background:#121416}
+tbody tr{transition:background .15s}tbody tr:hover{background:#ffffff06}
+td{padding:11px 10px}
+.tiles{background:transparent;gap:10px;border:0;border-radius:0}
+.tile{border:1px solid var(--line);border-radius:12px;padding:14px 16px;outline:0}
+.tile .l{font:500 12px/1.3 var(--sans);letter-spacing:0;text-transform:none;color:var(--muted)}
+.tile .v{font-size:30px}
+.door .k{font:500 12px var(--sans);letter-spacing:0;text-transform:none}
+/* sub-views drop the second hero: the nav already says where you are */
+main[data-view]:not([data-view=home]) .console-head{display:none}
+main[data-view]:not([data-view=home]) .intent{margin-top:4px}
+#view>*{animation:vin .35s var(--ease,ease) both}
+@keyframes vin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){#view>*{animation:none}}
+/* one-line footer */
+.status{min-height:32px;flex-wrap:nowrap;padding:0 20px;font:500 12px var(--sans);letter-spacing:0;text-transform:none;white-space:nowrap}
+.status .rule{font-size:12px;overflow:hidden;text-overflow:ellipsis}
+#tm-note{flex:0 1 auto;order:0;margin-left:auto;font-size:11px;overflow:hidden;text-overflow:ellipsis;max-width:42%}
+.status .rule{margin:0 auto 0 0}
+body{padding-bottom:44px}
+@media (max-width:860px){
+  .top{height:auto;flex-wrap:wrap;padding:8px 12px;gap:8px}
+  .top .right{margin-left:auto}
+  .topnav{order:3;flex:1 1 100%;margin:0;-webkit-mask-image:linear-gradient(90deg,#000 88%,transparent);mask-image:linear-gradient(90deg,#000 88%,transparent)}
+  #palette-btn::before{content:""}
+  .status{padding:0 12px}#tm-note{display:none}body{padding-bottom:44px}
+}
+.empty-state .big{font:300 26px/1.25 var(--display);letter-spacing:-.02em;margin:6px 0 8px}
+.empty-state p.muted{max-width:56ch}
+/* the activity strip: each event's marker sits on its rule; the note for an empty strip spans it */
+.page-console .feed-list li::before{left:-3px;top:6px}
+.page-console .feed-list li.feed-empty{flex:1 1 auto;border:0;padding-left:0}

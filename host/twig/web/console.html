@@ -8,7 +8,7 @@
 <title>Twig console · QNX</title>
 <link rel="stylesheet" href="app.css">
 </head>
-<body>
+<body class="page-console">
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <a class="brand" href="/" aria-label="TWIG for QNX, about"><svg class="mark" viewBox="0 0 64 40" aria-hidden="true"><defs><linearGradient id="qnx-grad-top" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff7a3d"/><stop offset=".45" stop-color="#ff443a"/><stop offset="1" stop-color="#ff4f8b"/></linearGradient></defs><rect x="1" y="1" width="62" height="38" rx="9" fill="url(#qnx-grad-top)"/><text x="32" y="27.2" text-anchor="middle" font-family="system-ui, sans-serif" font-weight="800" font-size="20" letter-spacing="-0.8" fill="#fff">QNX</text></svg><strong>TWIG</strong><span class="crumb">/ QNX experiment console</span></a>
@@ -17,8 +17,12 @@
     <button id="show-exchange">Exchange</button>
     <button id="show-cast">Cast</button>
     <button id="show-approvals">Approvals <span id="ap-count" class="pill">0</span></button>
-    <button id="show-graph">Knowledge graph</button>
-    <button id="show-metrics">Metrics</button>
+    <button id="show-graph" class="grp">Knowledge graph</button>
+    <button id="show-deck" class="grp">Flight Deck</button>
+    <button id="show-port">Portability</button>
+    <button id="show-faults">Faults</button>
+    <button id="show-voice">Voice</button>
+    <button id="show-metrics" class="grp">Metrics</button>
   </nav>
   <span class="right">
     <span id="health" class="pill" role="status" aria-live="polite">connecting…</span>
@@ -39,6 +43,11 @@
   </nav>
 
   <main id="main" tabindex="-1">
+    <div class="console-head">
+      <span class="kicker">// QNX <span>·</span> console <span>·</span> signed in <span class="plus" aria-hidden="true">+</span></span>
+      <h1 class="display">Ask. Approve. <em>See.</em></h1>
+      <p class="lede">One place to ask, approve and see. Every figure below is read from this server's journal, store or the target's ledger.</p>
+    </div>
     <form id="intent" class="intent" aria-label="What do you want to do?">
       <span class="prompt" aria-hidden="true">›</span>
       <label for="q" class="sr">What do you want to do?</label>

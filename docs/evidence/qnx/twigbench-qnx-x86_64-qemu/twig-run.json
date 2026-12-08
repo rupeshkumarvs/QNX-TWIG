@@ -1,0 +1,4 @@
+{
+ "execution": "qemu",
+ "declared_by": "docs/evidence/qnx/README.md: runs were made on QNX virtual machines under QEMU"
+}

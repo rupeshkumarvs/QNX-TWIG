@@ -26,7 +26,7 @@ WEB = os.path.join(os.path.dirname(__file__), "web")
 # (.js, .css). The console page is static and holds no data: the API is the
 # gate (every /api/ route but health and procedures needs a valid token), and
 # the page sends a visitor without one to /login.
-PAGES = {"/": "landing.html", "/login": "login.html", "/console": "console.html"}
+PAGES = {"/": "landing.html", "/login": "login.html", "/console": "console.html", "/flightdeck": "flightdeck.html"}
 MOVED = {"/index.html": "/console"}     # the console used to live at / and /index.html
 PII = [(re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+"), "[email]"), (re.compile(r"(?<!\d)(?:\+?\d[\d\s-]{8,}\d)(?!\d)"), "[phone]")]
 
@@ -35,6 +35,35 @@ def scrub(text: str) -> str:
     for rx, rep in PII:
         text = rx.sub(rep, text)
     return text
+
+
+def modules() -> dict:
+    """What this build offers, read from the code itself (rule tables, catalogues, evidence on disk). Nothing here is typed in a page."""
+    from . import faults, portability, studio
+    src = studio.evidence_sources()
+    by = {}
+    for x in src:
+        by[x["kind"]] = by.get(x["kind"], 0) + 1
+    console = [
+        {"title": "Ask", "blurb": "Type or speak an intent in English, Hindi or Tamil. It becomes a run you can follow step by step."},
+        {"title": "Approvals", "blurb": "The plan, the target and the evidence on one card. Approve or reject with a reason."},
+        {"title": "Cast", "blurb": "Every person, agent and target the journal recorded, the handoffs between them, and a replay of any run."},
+        {"title": "Exchange", "blurb": "Share an experiment as a capsule that carries its own evidence. Edited or relabelled results are refused."},
+        {"title": "Knowledge graph", "blurb": "The facts that are currently valid, filed from the ledgers the target signed."},
+        {"title": "Metrics", "blurb": "Task completion, policy denials and tool use, counted from the journal."},
+    ]
+    from . import explain, voice
+    return {"console": console, "modules": [
+        {"id": "explain", "title": "Explain a deadline miss", "blurb": "The one feature: why was the deadline missed, from trace evidence, with a model-checked fix. Same result as " + ", ".join(explain.FORMATS) + " (twig explain).", "facts": {"formats": list(explain.FORMATS)}},
+        {"id": "flightdeck", "title": "Flight Deck", "href": "/flightdeck", "nav": True,
+         "blurb": f"3D replay of a QNX system with its causal chain. {len(src)} replay sources: " + ", ".join(f"{n} {k}" for k, n in sorted(by.items())) + ".",
+         "facts": {"sources": len(src), "by_provenance": by}},
+        {"id": "portability", "title": "Portability Doctor", "blurb": f"{len(portability.RULES)} QNX portability and real-time rules, preprocessor-aware (twig port).",
+         "facts": {"rules": len(portability.RULES)}},
+        {"id": "voice", "title": "Voice agent", "blurb": f"Speech in, the same assistant, speech out, from open Hugging Face models: {len(voice.WHISPER_LANGS)} languages recognised, Piper voices for ~40 (twig voice).",
+         "facts": {"languages": len(voice.WHISPER_LANGS), "stt_models": len(voice.STT) + len(voice.STT_CPP)}},
+        {"id": "faults", "title": "Fault laboratory", "blurb": f"{len(faults.CATALOG)} deterministic faults and a model-checked safety supervisor (twig faults).", "facts": {"faults": len(faults.CATALOG)}},
+    ]}
 
 
 class Api:
@@ -54,12 +83,27 @@ class Api:
             if user:
                 hz["devices"] = list(S.devices)
             return 200, hz
+        if path == "/api/modules" and method == "GET":
+            return 200, modules()      # public: names and counts of what this build contains, no data
         if path == "/api/procedures" and method == "GET":
             return 200, cast.procedures()      # public: the shape of each procedure, no arguments
         if not user:
             return 401, {"error": "sign in with a token from `twig user add`"}
         self.presence[user["name"]] = time.time()
         can = lambda p: S.identity.can(user, p)  # noqa: E731
+        if path.startswith("/api/voice/"):
+            return self._voice(method, path[len("/api/voice/"):], query, body, user)
+        if path == "/api/deck/port" and method == "POST":
+            from . import portability
+            text = str(body.get("text", ""))
+            if not text.strip() or len(text) > 200_000:
+                return 400, {"error": "paste C/C++ source or a build file (up to 200 kB)"}
+            name = "pasted.mk" if body.get("kind") == "build" else "pasted.c"
+            return 200, {"findings": portability.scan_text(name, text), "rules": len(portability.RULES)}
+        if path == "/api/deck/faults" and method == "GET":
+            return 200, self._faults()
+        if path.startswith("/api/deck/") and method == "GET":
+            return self._deck(path[len("/api/deck/"):], query)
         if path in ("/api/geo", "/api/geo/here"):
             return self._geo(method, path, query, body, user, can)
         if path.startswith("/api/exchange/"):
@@ -210,6 +254,66 @@ class Api:
                 return 422, {"error": str(e)}
         return 405 if path == "/api/geo" else 404, {"error": "no such endpoint"}
 
+    def _voice(self, method, sub, query, body, user):
+        """Voice agent. Models are pulled from the CLI (`twig voice pull`), never from the web; audio is never stored."""
+        import base64
+        from . import voice
+        try:
+            if method == "GET" and sub == "status":
+                return 200, voice.status()
+            if method == "GET" and sub == "models":
+                inst = voice.installed()
+                rows = [{k: m.get(k) for k in ("id", "kind", "engine", "lang", "repo", "note", "quality", "license")} | {"installed": m["id"] in inst}
+                        for m in voice.catalog() if (not query.get("kind") or m["kind"] == query["kind"]) and (not query.get("lang") or m.get("lang") in (query["lang"], "multi"))]
+                return 200, {"models": rows[:400], "total": len(rows)}
+            if method != "POST":
+                return 405, {"error": "method not allowed"}
+            lang = str(body.get("lang") or "")[:8] or None
+            if sub == "speak":
+                r = voice.synthesize(scrub(str(body.get("text", ""))), lang or "en")
+                return (200 if not r.get("blocked") else 409), r
+            if sub == "turn":
+                audio = base64.b64decode(body["audio_b64"], validate=True) if body.get("audio_b64") else None
+                r = voice.turn(self.sys, user, audio, scrub(str(body.get("text", ""))) if not audio else None, lang, speak=body.get("speak", True) is not False)
+                return (200 if not r.get("blocked") else 409), r
+        except (ValueError, KeyError) as e:
+            return 400, {"error": str(e)}
+        return 404, {"error": "no such endpoint"}
+
+    _fault_check = None
+
+    def _faults(self):
+        from . import faults
+        if Api._fault_check is None:
+            Api._fault_check = faults.check_supervisor()      # exhaustive model check; same answer every time, so computed once
+        return {"catalog": {k: (v if isinstance(v, (str, int, float)) else str(v)) for k, v in faults.CATALOG.items()}, "supervisor": Api._fault_check}
+
+    def _deck(self, sub, query):
+        """Flight Deck (read-only). Sources are chosen by id from a server-built list, never by path."""
+        from . import studio
+        if sub == "sources":
+            return 200, studio.evidence_sources()
+        if sub == "replay":
+            try:
+                return 200, studio.load_source(query.get("source", "model:fusion_overrun"))
+            except (KeyError, FileNotFoundError, ValueError) as e:
+                return 404, {"error": str(e)}
+        if sub in ("manifest", "investigate", "events", "whatif", "dossier", "explain") and query.get("source", "").startswith("ev:"):
+            from . import dossier, explain, investigate, spine, whatif
+            sid = query["source"]
+            if sid not in {x["id"] for x in studio.evidence_sources()}:
+                return 404, {"error": "unknown source"}
+            path = str(studio.ROOT / sid[3:])
+            try:
+                return 200, {"manifest": spine.manifest, "investigate": investigate.investigate, "events": lambda p: (lambda e: {**e, "events": e["events"][:2000]})(spine.events(p)),
+                              "whatif": lambda p: whatif.whatif(p, int(query.get("miss", 0) or 0)), "dossier": lambda p: {"html": dossier.build(p)},
+                              "explain": lambda p: (lambda r, f: {"format": f, "exit_code": r["exit_code"], "body": explain.render(p, r, f)})(explain.explain(p), query.get("format", "text"))}[sub](path)
+            except FileNotFoundError as e:
+                return 404, {"error": str(e)}
+            except ValueError as e:
+                return 400, {"error": str(e)}
+        return 404, {"error": "no such endpoint"}
+
     def _exchange(self, method, sub, query, body, user, can):
         """TWIG Exchange. Reads need 'read'; creating, importing, publishing and
         reproducing need 'intent' (the same permission that starts any work).
@@ -352,7 +456,7 @@ def make_handler(api: Api):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; "
-                             "script-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; "
+                             "script-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'self'; "
                              "base-uri 'none'; form-action 'self'")
             self.send_header("Referrer-Policy", "no-referrer")
             self.end_headers()
@@ -383,7 +487,7 @@ def make_handler(api: Api):
             if method == "POST":
                 n = int(self.headers.get("Content-Length") or 0)
                 # Capsule imports may be up to capsule.MAX_BYTES (as JSON text, escaped); all else 64 KiB.
-                limit = 3 * 1024 * 1024 if u.path == "/api/exchange/import" else 65536
+                limit = 3 * 1024 * 1024 if u.path == "/api/exchange/import" else 9 * 1024 * 1024 if u.path == "/api/voice/turn" else 65536
                 if n > limit:
                     return self._send(413, {"error": "body too large"})
                 try:
