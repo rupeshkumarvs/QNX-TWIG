@@ -102,7 +102,41 @@ check: $(OUT)/evt_test
 endif
 test: check
 
+# Fuzzing twigd's message dispatcher (fuzz/fuzz_twigd.c), Linux simulation only.
+#   make -C target PLATFORM=linux-sim fuzz FUZZ_SECONDS=60   # libFuzzer: needs clang
+#   make -C target PLATFORM=linux-sim fuzz-replay            # committed corpus, gcc or clang
+# Both build with ASan and UBSan; any finding stops the run with a non-zero exit.
+FUZZ_SECONDS ?= 30
+FUZZ_CC      ?= clang
+FUZZ_OUT      = build/fuzz
+FUZZ_SAN      = -O1 -g -std=gnu11 $(WARN) -Werror -pthread \
+                -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer
+FUZZ_SRC      = fuzz/fuzz_twigd.c twigd/evt.c twigd/sha256.c libtwig/twig.c
+FUZZ_DEPS     = $(FUZZ_SRC) twigd/twigd.c twigd/evt.h twigd/sha256.h include/twig/twig.h \
+                include/twig/trace.h sim/qnxsim.c sim/qnxsim.h
+
+ifeq ($(PLATFORM),linux-sim)
+# qnxsim.c defines _GNU_SOURCE itself, so it is compiled without CPPFLAGS (as above).
+$(FUZZ_OUT)/fuzz_twigd: $(FUZZ_DEPS)
+	mkdir -p $(FUZZ_OUT)
+	$(FUZZ_CC) $(FUZZ_SAN) -fsanitize=fuzzer-no-link -c -o $(FUZZ_OUT)/qnxsim-fuzz.o sim/qnxsim.c
+	$(FUZZ_CC) $(CPPFLAGS) $(FUZZ_SAN) -fsanitize=fuzzer -o $@ $(FUZZ_SRC) $(FUZZ_OUT)/qnxsim-fuzz.o -lm -lrt
+
+$(FUZZ_OUT)/replay_twigd: $(FUZZ_DEPS) fuzz/replay.c
+	mkdir -p $(FUZZ_OUT)
+	$(CC) $(FUZZ_SAN) -c -o $(FUZZ_OUT)/qnxsim-replay.o sim/qnxsim.c
+	$(CC) $(CPPFLAGS) $(FUZZ_SAN) -o $@ fuzz/replay.c $(FUZZ_SRC) $(FUZZ_OUT)/qnxsim-replay.o -lm -lrt
+
+fuzz: $(FUZZ_OUT)/fuzz_twigd
+	mkdir -p $(FUZZ_OUT)/corpus
+	$< -max_total_time=$(FUZZ_SECONDS) -print_final_stats=1 -dict=fuzz/twigd.dict \
+	   $(FUZZ_OUT)/corpus fuzz/corpus
+
+fuzz-replay: $(FUZZ_OUT)/replay_twigd
+	$< fuzz/corpus
+endif
+
 clean:
 	rm -rf build
 
-.PHONY: all clean check test
+.PHONY: all clean check test fuzz fuzz-replay

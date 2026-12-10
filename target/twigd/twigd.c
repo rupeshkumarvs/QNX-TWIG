@@ -304,15 +304,18 @@ static uint32_t apply(int n, const int *f, const int64_t *v)
     return S.tab->gen;
 }
 
-static int valid_name(const char *s)
+/* A non-empty [a-z0-9_.-] name that ends inside its field of `cap` bytes. */
+static int valid_name_in(const char *s, size_t cap)
 {
-    size_t n = strnlen(s, TWIG_KEY_MAX);
-    if (n == 0 || n >= TWIG_KEY_MAX) return 0;
+    size_t n = strnlen(s, cap);
+    if (n == 0 || n >= cap) return 0;
     for (size_t i = 0; i < n; i++)
         if (!(islower((unsigned char)s[i]) || isdigit((unsigned char)s[i]) ||
               s[i] == '_' || s[i] == '.' || s[i] == '-')) return 0;
     return 1;
 }
+
+static int valid_name(const char *s) { return valid_name_in(s, TWIG_KEY_MAX); }
 
 static void addr(char *buf, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void addr(char *buf, const char *fmt, ...)
@@ -340,7 +343,7 @@ static int decl_ok(const twig_decl_t *d, char *why)
             return 0;
         }
         for (int i = 0; i < d->nvariants; i++)
-            if (!valid_name(d->variants[i])) {
+            if (!valid_name_in(d->variants[i], TWIG_VNAME_MAX)) {
                 addr(why, "%s: variant name invalid", d->key); return 0;
             }
     }
@@ -994,12 +997,16 @@ static void do_command(rcvid_t rcvid, const twig_msg_cmd_t *m, const struct _msg
         if (m->hdr.type == TWIG_MSG_START) exp_start(&sp);
         break;
     }
-    case TWIG_MSG_ABORT:
+    case TWIG_MSG_ABORT: {
         if (S.exp.state != TWIG_EXP_RUNNING) { addr(r.reason, "no experiment running"); r.status = ESRCH; break; }
         /* A retried or delayed abort must not stop a different, newer
-         * experiment: when the caller names one, it has to be the current one. */
-        if (m->spec.id[0] && strncmp(m->spec.id, S.exp.spec.id, TWIG_KEY_MAX) != 0) {
-            addr(r.reason, "experiment '%s' is not the running one", esc(m->spec.id));
+         * experiment: when the caller names one, it has to be the current one.
+         * The id field need not end in a NUL, so it is copied with a bound
+         * before esc() reads it as a string. */
+        char id[TWIG_KEY_MAX + 1];
+        snprintf(id, sizeof id, "%.*s", TWIG_KEY_MAX, m->spec.id);
+        if (id[0] && strncmp(id, S.exp.spec.id, TWIG_KEY_MAX) != 0) {
+            addr(r.reason, "experiment '%s' is not the running one", esc(id));
             r.status = ESRCH;
             break;
         }
@@ -1011,6 +1018,7 @@ static void do_command(rcvid_t rcvid, const twig_msg_cmd_t *m, const struct _msg
             ev("\"ev\":\"abort\",\"id\":\"%s\",\"by_pid\":%d", S.exp.spec.id, info->pid);
         }
         break;
+    }
     case TWIG_MSG_CLEAR: {
         int f = find_flag(key);
         if (f < 0) { addr(r.reason, "unknown flag"); r.status = ENOENT; break; }
@@ -1055,14 +1063,80 @@ static void do_command(rcvid_t rcvid, const twig_msg_cmd_t *m, const struct _msg
 
 /* --------------------------------------------------------------- main ---- */
 
-static void on_signal(int sig) { (void)sig; S.stop = 1; }
-
 typedef union {
     struct _pulse        pulse;
     twig_hdr_t           hdr;
     twig_msg_register_t  reg;
     twig_msg_cmd_t       cmd;
 } twig_rxmsg_t;
+
+/* One received message or pulse, as MsgReceive() delivered it. Everything any
+ * local process can make twigd do passes through here, which is why the fuzz
+ * harness (target/fuzz/fuzz_twigd.c) drives exactly this function. */
+static void dispatch(rcvid_t rcvid, twig_rxmsg_t *msg, struct _msg_info *info, uint64_t now)
+{
+    if (rcvid == 0) {
+        int slot = msg->pulse.value.sival_int;
+        switch (msg->pulse.code) {
+        case _PULSE_CODE_DISCONNECT:
+            for (int i = 0; i < TWIG_MAX_CLIENTS; i++)
+                if (S.cl[i].active && S.cl[i].scoid == msg->pulse.scoid) client_down(i);
+            ConnectDetach(msg->pulse.scoid);
+            break;
+        case TWIG_PULSE_WINDOW:
+        case TWIG_PULSE_BREACH:
+            if (slot >= 0 && slot < TWIG_MAX_CLIENTS && S.cl[slot].active &&
+                S.cl[slot].scoid == msg->pulse.scoid)
+                drain(slot, now);
+            else {
+                /* Counted, not logged one by one: a flood of forged pulses
+                 * must not be able to fill the ledger's storage. */
+                S.pulses_rejected++;
+                S.last_rejected_scoid = msg->pulse.scoid;
+            }
+            break;
+        case TWIG_PULSE_TICK:
+            if (S.pulses_rejected) {
+                ev("\"ev\":\"pulse_rejected\",\"count\":%" PRIu64 ",\"last_scoid\":%d",
+                   S.pulses_rejected, S.last_rejected_scoid);
+                S.pulses_rejected = 0;
+            }
+            if (S.cmds_denied) {
+                ev("\"ev\":\"command_denied\",\"count\":%" PRIu64 ",\"last_pid\":%d,\"last_uid\":%ld",
+                   S.cmds_denied, S.last_denied_pid, S.last_denied_uid);
+                S.cmds_denied = 0;
+            }
+            for (int i = 0; i < TWIG_MAX_CLIENTS; i++) if (S.cl[i].active) drain(i, now);
+            exp_tick(now);
+            break;
+        default:
+            break;
+        }
+        return;
+    }
+    /* Shorter than its own header: its type would be whatever the previous
+     * message left in the receive buffer. */
+    if (info->msglen < (ssize_t)sizeof msg->hdr) { MsgError(rcvid, EBADMSG); return; }
+    if (msg->hdr.type == _IO_CONNECT) { MsgReply(rcvid, EOK, NULL, 0); return; }
+    if (msg->hdr.type > _IO_BASE && msg->hdr.type <= _IO_MAX) { MsgError(rcvid, ENOSYS); return; }
+    switch (msg->hdr.type) {
+    case TWIG_MSG_REGISTER:
+        if (info->msglen < (ssize_t)sizeof msg->reg) { MsgError(rcvid, EBADMSG); break; }
+        do_register(rcvid, &msg->reg, info);
+        break;
+    case TWIG_MSG_SET: case TWIG_MSG_VALIDATE: case TWIG_MSG_START:
+    case TWIG_MSG_ABORT: case TWIG_MSG_CLEAR: case TWIG_MSG_STATUS:
+    case TWIG_MSG_CONFIG:
+        if (info->msglen < (ssize_t)sizeof msg->cmd) { MsgError(rcvid, EBADMSG); break; }
+        do_command(rcvid, &msg->cmd, info);
+        break;
+    default:
+        MsgError(rcvid, ENOSYS);
+    }
+}
+
+static void on_signal(int sig) { (void)sig; S.stop = 1; }
+
 
 int main(int argc, char **argv)
 {
@@ -1141,61 +1215,7 @@ int main(int argc, char **argv)
             perror("twigd: MsgReceive");
             break;
         }
-        if (rcvid == 0) {
-            int slot = msg.pulse.value.sival_int;
-            switch (msg.pulse.code) {
-            case _PULSE_CODE_DISCONNECT:
-                for (int i = 0; i < TWIG_MAX_CLIENTS; i++)
-                    if (S.cl[i].active && S.cl[i].scoid == msg.pulse.scoid) client_down(i);
-                ConnectDetach(msg.pulse.scoid);
-                break;
-            case TWIG_PULSE_WINDOW:
-            case TWIG_PULSE_BREACH:
-                if (slot >= 0 && slot < TWIG_MAX_CLIENTS && S.cl[slot].active &&
-                    S.cl[slot].scoid == msg.pulse.scoid)
-                    drain(slot, now);
-                else {
-                    /* Counted, not logged one by one: a flood of forged pulses
-                     * must not be able to fill the ledger's storage. */
-                    S.pulses_rejected++;
-                    S.last_rejected_scoid = msg.pulse.scoid;
-                }
-                break;
-            case TWIG_PULSE_TICK:
-                if (S.pulses_rejected) {
-                    ev("\"ev\":\"pulse_rejected\",\"count\":%" PRIu64 ",\"last_scoid\":%d",
-                       S.pulses_rejected, S.last_rejected_scoid);
-                    S.pulses_rejected = 0;
-                }
-                if (S.cmds_denied) {
-                    ev("\"ev\":\"command_denied\",\"count\":%" PRIu64 ",\"last_pid\":%d,\"last_uid\":%ld",
-                       S.cmds_denied, S.last_denied_pid, S.last_denied_uid);
-                    S.cmds_denied = 0;
-                }
-                for (int i = 0; i < TWIG_MAX_CLIENTS; i++) if (S.cl[i].active) drain(i, now);
-                exp_tick(now);
-                break;
-            default:
-                break;
-            }
-            continue;
-        }
-        if (msg.hdr.type == _IO_CONNECT) { MsgReply(rcvid, EOK, NULL, 0); continue; }
-        if (msg.hdr.type > _IO_BASE && msg.hdr.type <= _IO_MAX) { MsgError(rcvid, ENOSYS); continue; }
-        switch (msg.hdr.type) {
-        case TWIG_MSG_REGISTER:
-            if (info.msglen < (ssize_t)sizeof msg.reg) { MsgError(rcvid, EBADMSG); break; }
-            do_register(rcvid, &msg.reg, &info);
-            break;
-        case TWIG_MSG_SET: case TWIG_MSG_VALIDATE: case TWIG_MSG_START:
-        case TWIG_MSG_ABORT: case TWIG_MSG_CLEAR: case TWIG_MSG_STATUS:
-        case TWIG_MSG_CONFIG:
-            if (info.msglen < (ssize_t)sizeof msg.cmd) { MsgError(rcvid, EBADMSG); break; }
-            do_command(rcvid, &msg.cmd, &info);
-            break;
-        default:
-            MsgError(rcvid, ENOSYS);
-        }
+        dispatch(rcvid, &msg, &info, now);
     }
 
     ev("\"ev\":\"twigd_stop\"");

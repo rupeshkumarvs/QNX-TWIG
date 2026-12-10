@@ -1,3 +1,4 @@
+/* evt — the guardrail's tail-risk early warning: a Gumbel fit to window maxima, with its model checks (evt.h). */
 #include "evt.h"
 
 #include <math.h>

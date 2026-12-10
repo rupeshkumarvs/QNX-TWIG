@@ -1,0 +1,11 @@
+# libFuzzer dictionary for fuzz_twigd: names twigd understands.
+"guard_misses"
+"tick_ms"
+"tail_risk_ppm"
+"tail_min_windows"
+"tail_k_milli"
+"warmup_guard"
+"miss_budget"
+"\x02\x00\x00\x00"
+"TWS1"
+"TWG1"
