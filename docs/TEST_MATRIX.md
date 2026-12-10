@@ -24,7 +24,13 @@ emulation of QNX IPC (`target/sim/`). It is never QNX evidence.
 | Analyser calibration | A/A false-positive rate and power for t-test and mSPRT, 4000 reps per cell | Linux | `python3 -m twig.calibration` | reproduced byte-identical |
 | Analyser | statistics, verdicts, p-value floor and formatting, report | Linux | `pytest host/tests/test_analyze.py host/tests/test_host.py` | pass |
 | Host security | key file, stream tickets, URL tokens refused, persistent rate limit, timeouts and cancellation, ID-bound abort, leases, per-run concurrency, ledger anchors | Linux | `pytest host/tests/test_hardening.py` | pass (9) |
-| Host system | the workflow acceptance criteria (approvals, crash resume, dead letters, injection flags, KG, journal, HTTP auth, MCP) | Linux, simulated targets (`host/twig/sim.py`) | `pytest host/tests/test_system.py` | pass (22) |
+| Host system | the workflow acceptance criteria (approvals, crash resume, dead letters, injection flags, KG, journal, HTTP auth, MCP); the capability listing reads the store twice and agrees with each single check | Linux, simulated targets (`host/twig/sim.py`) | `pytest host/tests/test_system.py` | pass (25) |
+| HTTP hardening (`test_websec.py`) | negative, duplicate and chunked framing refused; a JSON depth bomb is a 400; a 500 names an incident id only; a slow client is cut off while others are served; connections over the cap get 503 and the server recovers; a signed-in user cannot pin a CPU through `/api/graph`; DNS-rebinding `Host` refused; the security headers on every response; repeated bad tokens and stream-ticket guesses lock the address out (doubling, capped, per address, journaled); live streams capped per user; TLS serves HTTPS with HSTS and modern ciphers only | Linux, a live server on loopback | `pytest host/tests/test_websec.py` | pass (21) |
+| Authorization and tokens (`test_authz.py`) | another scope cannot read or act on a run (traces, cancel, comments, approvals); unknown runs are 404; server faults and lockouts shown to admins only; a policy file can only narrow the policy, and a malformed one is refused; tokens rotate, expire and disable without being journaled; a live session ends when its user is rotated or disabled | Linux, simulated targets | `pytest host/tests/test_authz.py` | pass (9) |
+| Security posture (`test_secaudit.py`) | a new store is private to its owner; a fresh install has no findings; findings carry their fix and never a secret; an edited journal is a finding; a proxy counts as TLS only when declared; TLS needs a key only its owner can read; the CLI's exit code is the verdict | Linux | `pytest host/tests/test_secaudit.py` | pass (7; the TLS one skips without `openssl`) |
+| Live attack suite (`test_attack.py`) | `scripts/attack.py` against a real `twig serve`: 47 attacks, every one DEFENDED, the evidence written with its provenance | Linux, a live server on loopback | `pytest host/tests/test_attack.py` | pass (1); committed run: 47 DEFENDED, 0 VULNERABLE (`docs/evidence/host/security/`) |
+| twigd fuzzing | the committed corpus (12 inputs, including reproducers for the three bugs fuzzing found) replayed under ASan + UBSan; a one-minute libFuzzer run in CI; the recorded 15-minute campaign | Linux (linux-sim), gcc or clang; libFuzzer needs clang | `make -C target PLATFORM=linux-sim fuzz-replay`, `make … fuzz` | pass: 12/12 replayed; campaign 3 208 276 inputs, 0 crashes (`docs/evidence/sim/fuzz-twigd/`) |
+| Host benchmarks | HTTP rate and latency (plain and TLS, 1/4/16 clients), journal, ledger, explain, token and grant checks | Linux, this machine | `python3 scripts/perf.py` (CI runs `--quick`) | measured (`docs/evidence/host/perf/`); figures, not pass/fail |
 | Fleet operations | memory, incident, debt, rollout, MCP standalone | Linux, simulated targets | `pytest host/tests/test_ops.py` | pass (12) |
 | Agent evals | intent 14/14, planner 6/6, workflow 7/7 | Linux, simulated targets, no LLM | `cd host && python3 -m twig eval all` | 1.0 / 1.0 / 1.0 |
 | Live LLM (Sarvam) | planner and Q&A against the real API | needs `SARVAM_API_KEY` | `python3 -m twig plan ...` | **not re-run in this pass** |
@@ -47,8 +53,8 @@ emulation of QNX IPC (`target/sim/`). It is never QNX evidence.
 | Documented test counts (`test_docs.py`) | every test count in README, TEST_MATRIX, ARCHITECTURE, HACKATHON_EVIDENCE and EXCHANGE equals what the suite collects; skips on a partial run | Linux | `pytest host/tests` | pass (1) |
 | Older run views in a browser | layout, EventSource reconnect with tickets | browser | manual | `node --check` only; not browser-tested |
 
-Totals: 283 pytest tests (`python3 -m pytest -q host/tests`), 2 C test
-programs and 12 scenarios.
+Totals: 323 pytest tests (`python3 -m pytest -q host/tests`), 2 C test
+programs, a fuzz harness with 12 committed inputs, and 12 scenarios.
 
 ## What a pass does not prove
 

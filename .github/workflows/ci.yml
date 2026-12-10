@@ -24,6 +24,28 @@ jobs:
         run: |
           make -C target PLATFORM=linux-sim SAN=1 OUT=build/linux-sim-san -j"$(nproc)"
           make -C target PLATFORM=linux-sim SAN=1 OUT=build/linux-sim-san check
+      - name: replay the committed fuzz corpus through twigd (ASan/UBSan, the three fixed bugs' reproducers included)
+        run: make -C target PLATFORM=linux-sim CC=${{ matrix.cc }} fuzz-replay
+
+  fuzz:
+    # libFuzzer on twigd's message dispatcher (target/fuzz/fuzz_twigd.c), ASan + UBSan, for one minute from the
+    # committed corpus. Any finding fails the job and its input is uploaded. linux-sim: not QNX.
+    # The recorded 15-minute campaign is docs/evidence/sim/fuzz-twigd.
+    runs-on: ubuntu-latest
+    needs: target-linux-sim
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update && sudo apt-get install -y clang-18 libclang-rt-18-dev
+      - run: make -C target PLATFORM=linux-sim fuzz FUZZ_CC=clang-18 FUZZ_SECONDS=60
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: fuzz-findings
+          path: |
+            target/crash-*
+            target/leak-*
+            target/timeout-*
+            target/oom-*
 
   guard:
     # repository guardrails: DOM sinks, same-origin assets, stdlib-only host core, no weights/secrets, AGENTS.md budget, fresh repo map
@@ -47,6 +69,8 @@ jobs:
       - run: pip install pytest && python -m pytest -q -W error::ResourceWarning -W error::pytest.PytestUnraisableExceptionWarning host/tests
       # the README's TWIG Exchange walkthrough, exactly as judges run it
       - run: scripts/exchange-demo.sh
+      # the host benchmark script still measures everything (briefly; CI runner figures are not recorded)
+      - run: python scripts/perf.py --quick --no-write > /dev/null
 
   twigbench-linux-sim:
     # Scenarios A-I on the simulation build. Timing on shared CI runners is

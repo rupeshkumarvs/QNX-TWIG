@@ -76,6 +76,20 @@ for the design, the known duplication and what was deliberately not built, and
 | `trace RUN --otlp f.json`, `journal verify`, `kg query car-17`, `kg history ...`, `caps`, `kill on` | observability, memory, governance |
 | `mcp` with `TWIG_TARGET` set | MCP tools via the gateway; `twig_intent` runs wait for a human |
 
+## Security and performance of an installation
+
+| Command | What it does |
+|---|---|
+| `user add NAME --role R [--ttl-days N]`, `user rotate NAME [--ttl-days N]`, `user disable NAME`, `user enable NAME`, `user list` | Manage people. A token is printed once and only its SHA-256 is stored. `rotate` stops the old token at once, along with its live streams; `--ttl-days` makes a token expire. `list` never shows token hashes. |
+| `serve --tls-cert CERT --tls-key KEY` (or `TWIG_TLS_CERT`, `TWIG_TLS_KEY`) | HTTPS with TLS 1.2+ and forward-secret AEAD suites only, plus HSTS. The server refuses a key file that others can read. Without TLS it binds 127.0.0.1. |
+| `secaudit [--host H] [--tls-cert C --tls-key K]` | Checks this installation's posture: file and directory permissions, the signing key, the journal's hash chain, admins, tokens that never expire or are older than 90 days, four-eyes, approval rules, the kill switch, lockout settings, TLS, and whether `--host` exposes plain HTTP beyond loopback. Each finding comes with the command that fixes it. Exit 0 no finding, 1 finding, 2 inconclusive. |
+| `python3 scripts/attack.py [--out DIR]` | Starts a real `twig serve` in a throwaway home and attacks it in 47 ways: framing, slow clients and floods, traversal, rebinding, header injection, token guessing and replay, IDOR, escalation, CSRF, SSRF, CPU exhaustion, leaks and weak TLS. Each attack is reported DEFENDED, VULNERABLE or NOT RUN. Results go to `docs/evidence/host/security/`. Exit 0 all defended, 1 a vulnerability, 2 no server. |
+| `python3 scripts/perf.py [--quick] [--out DIR]` | Measures the host on this machine: HTTP request rate and latency at 1, 4 and 16 clients (plain and TLS), journal append and verify rates, ledger verify rate, the time of `twig explain` on the committed QNX miss, and token and grant checks. Results go to `docs/evidence/host/perf/`. |
+
+Server limits come from the environment: `TWIG_HTTP_DEADLINE_S` (30 s per request), `TWIG_HTTP_MAX_CONNS` (64),
+`TWIG_AUTH_FAIL_LIMIT` (10 bad tokens a minute before a lockout; 0 turns lockouts off), `TWIG_ALLOWED_HOSTS` (extra
+`Host` names to serve) and `TWIG_TRUSTED_PROXIES` (addresses whose `X-Forwarded-For` is believed).
+
 ## Fleet operations: memory, AI SRE, flag debt, gated rollout, MCP
 
 The host side turns single-target experiments into fleet operations. Every
