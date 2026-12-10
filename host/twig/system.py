@@ -31,10 +31,15 @@ class Capabilities:
     def __init__(self, store: Store, journal: Journal):
         self.s, self.j = store, journal
 
-    def enabled(self, name: str, user: dict | None) -> bool:
-        scopes = ([user["id"]] + [f"role:{r}" for r in user.get("roles", [])] if user else []) + ["org"]
+    @staticmethod
+    def _scopes(user: dict | None) -> list[str]:
+        return ([user["id"]] + [f"role:{r}" for r in user.get("roles", [])] if user else []) + ["org"]
+
+    @staticmethod
+    def _decide(name: str, user: dict | None, scopes: list[str], rows: dict) -> bool:
+        """`rows`: (name, scope) -> capabilities row, for `user`'s scopes; the first scope with a row decides."""
         for sc in scopes:
-            r = self.s.one("SELECT * FROM capabilities WHERE name=? AND scope=?", (name, sc))
+            r = rows.get((name, sc))
             if r:
                 if not r["enabled"]:
                     return False
@@ -44,14 +49,28 @@ class Capabilities:
                 return h < r["percent"]
         return DEFAULT_CAPS.get(name, False)
 
+    def _rows(self, scopes: list[str], name: str | None = None) -> dict:
+        marks = ",".join("?" * len(scopes))      # placeholders only: the scopes are bound, never spliced
+        sql, args = f"SELECT * FROM capabilities WHERE scope IN ({marks})", list(scopes)
+        if name is not None:
+            sql, args = sql + " AND name=?", args + [name]
+        return {(r["name"], r["scope"]): r for r in self.s.q(sql, args)}
+
+    def enabled(self, name: str, user: dict | None) -> bool:
+        scopes = self._scopes(user)
+        return self._decide(name, user, scopes, self._rows(scopes, name))
+
     def set(self, name: str, scope: str, enabled: bool, percent: int = 100, by: str = "admin") -> dict:
         self.s.x("INSERT OR REPLACE INTO capabilities VALUES (?,?,?,?,?,?)", (name, scope, int(enabled), percent, now(), by))
         self.j.append("capability_set", actor=by, subject=name, scope=scope, enabled=enabled, percent=percent)
         return {"name": name, "scope": scope, "enabled": enabled, "percent": percent}
 
     def all(self, user: dict | None) -> dict:
+        """Every capability for `user` in two reads (GET /api/me calls this on every console load)."""
+        scopes = self._scopes(user)
+        rows = self._rows(scopes)
         names = set(DEFAULT_CAPS) | {r["name"] for r in self.s.q("SELECT DISTINCT name FROM capabilities")}
-        return {n: self.enabled(n, user) for n in sorted(names)}
+        return {n: self._decide(n, user, scopes, rows) for n in sorted(names)}
 
 
 def record_anchor(store: Store, journal: Journal, device: str, led: dict) -> dict | None:

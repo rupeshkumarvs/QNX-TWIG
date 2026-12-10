@@ -252,6 +252,30 @@ def test_capabilities_scoped_and_percent():
     assert 8 < on < 32 and S.caps.enabled("ui.voice", users[0]) == S.caps.enabled("ui.voice", users[0])
 
 
+def test_listing_capabilities_reads_the_store_twice_and_agrees_with_each_check():
+    """GET /api/me lists every capability. One read per name and scope (31 for a fresh install) halved the
+    signed-in request rate under concurrent load; the listing must still say what each single check says."""
+    S, _ = make()
+    people = [user(S, "ana"), user(S, "vic", ("viewer",)), user(S, "oli", ("operator", "approver"))]
+    S.caps.set("run.rollout", "org", False)
+    S.caps.set("run.rollout", "user:ana", True)
+    S.caps.set("ui.voice", "org", True, percent=50)
+    S.caps.set("ui.graph", "role:viewer", False)
+    S.caps.set("ui.graph", "role:operator", True, percent=0)
+    S.caps.set("lab.beta", "role:approver", True, percent=40)       # a name only the table knows
+    for who in people + [None]:
+        reads = []
+        real = S.store.q
+        S.store.q = lambda sql, args=(), real=real: reads.append(sql) or real(sql, args)
+        try:
+            listed = S.caps.all(who)
+        finally:
+            del S.store.q
+        assert len(reads) <= 2, reads
+        assert listed == {n: S.caps.enabled(n, who) for n in listed}, who
+        assert "lab.beta" in listed and listed["run.rollout"] == (who is not None and who["name"] == "ana")
+
+
 # 14 -----------------------------------------------------------------------------
 def test_cancel_revokes_grants():
     S, _ = make()
@@ -292,7 +316,7 @@ def test_journal_detects_tampering_and_migrations_are_idempotent():
     assert S.journal.verify()["ok"]
     S.store.x("UPDATE journal SET prefix=replace(prefix, '\"n\":1', '\"n\":9') WHERE kind='x'")
     assert not S.journal.verify()["ok"]
-    assert Store(S.store.path).migrate() == 4      # 4: TWIG Exchange (capsules); re-running changes nothing
+    assert Store(S.store.path).migrate() == 5      # 5: token lifetimes; re-running changes nothing
 
 
 def test_ui_rejects_invalid_components():

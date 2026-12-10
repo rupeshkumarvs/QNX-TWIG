@@ -1,0 +1,392 @@
+{
+ "meta": {
+  "date": "2026-12-10",
+  "platform": "Linux x86_64",
+  "python": "3.13.18",
+  "commit": "de207e2+changes",
+  "provenance": "host software (twig serve) on this machine; not QNX evidence"
+ },
+ "counts": {
+  "DEFENDED": 47,
+  "VULNERABLE": 0,
+  "NOT RUN": 0
+ },
+ "results": [
+  {
+   "id": "negative-content-length",
+   "category": "request smuggling / resource",
+   "attack": "Content-Length: -1 (an unbounded read)",
+   "defended_means": "refused with 400 at once",
+   "observed": "status 400 after 0.00 s",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "chunked-body",
+   "category": "request smuggling",
+   "attack": "Transfer-Encoding: chunked (a framing the server does not parse)",
+   "defended_means": "refused with 411",
+   "observed": "status 411",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "duplicate-content-length",
+   "category": "request smuggling",
+   "attack": "two Content-Length headers that disagree",
+   "defended_means": "refused with 400",
+   "observed": "status 400",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "oversized-body",
+   "category": "resource exhaustion",
+   "attack": "a 10 MiB body announced on a 64 KiB endpoint",
+   "defended_means": "refused with 413 before reading it",
+   "observed": "status 413",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "json-depth-bomb",
+   "category": "resource exhaustion",
+   "attack": "20 000 nested JSON arrays (a recursion bomb)",
+   "defended_means": "refused with 400, no server error",
+   "observed": "status 400",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "method-trace",
+   "category": "method tampering",
+   "attack": "TRACE /api/runs (TRACE would echo the request back)",
+   "defended_means": "405 with Allow: GET, POST, nothing echoed",
+   "observed": "status 405, Allow 'GET, POST'",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "method-put",
+   "category": "method tampering",
+   "attack": "PUT /api/runs (a verb no route serves)",
+   "defended_means": "405 with Allow: GET, POST, nothing echoed",
+   "observed": "status 405, Allow 'GET, POST'",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "method-delete",
+   "category": "method tampering",
+   "attack": "DELETE /api/runs (a verb no route serves)",
+   "defended_means": "405 with Allow: GET, POST, nothing echoed",
+   "observed": "status 405, Allow 'GET, POST'",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "method-options",
+   "category": "method tampering",
+   "attack": "OPTIONS /api/runs (a verb no route serves)",
+   "defended_means": "405 with Allow: GET, POST, nothing echoed",
+   "observed": "status 405, Allow 'GET, POST'",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "garbage-request-line",
+   "category": "robustness",
+   "attack": "255 bytes of binary garbage as a request line",
+   "defended_means": "a 4xx (or a closed connection) and the server keeps serving",
+   "observed": "status 400, server alive True",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "slowloris",
+   "category": "denial of service",
+   "attack": "a request whose headers never finish",
+   "defended_means": "connection cut at the 3 s deadline",
+   "observed": "cut after 3.0 s",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "connection-flood",
+   "category": "denial of service",
+   "attack": "24 idle connections against a cap of 16",
+   "defended_means": "the excess gets 503 at once and the server recovers",
+   "observed": "8 answered 503; serving again after 0.2 s",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "path-traversal",
+   "category": "file disclosure",
+   "attack": "11 traversal and secret-file paths (../, %2e%2e, %2f, \\, %00, twig.db)",
+   "defended_means": "none is served",
+   "observed": "served: none",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "dns-rebinding",
+   "category": "DNS rebinding",
+   "attack": "a valid token with Host: attacker.example",
+   "defended_means": "refused with 421 (a page on another name cannot reach the API)",
+   "observed": "status 421",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "header-injection",
+   "category": "response splitting",
+   "attack": "CR LF encoded in the path to plant a Set-Cookie header",
+   "defended_means": "no header is planted",
+   "observed": "status 404, Set-Cookie in response False",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "no-token",
+   "category": "authentication",
+   "attack": "GET /api/runs with no token",
+   "defended_means": "401",
+   "observed": "status 401",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "forged-token",
+   "category": "authentication",
+   "attack": "a random 256-bit token",
+   "defended_means": "401",
+   "observed": "status 401",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "oversized-token",
+   "category": "robustness",
+   "attack": "a 16 kB Authorization header",
+   "defended_means": "4xx, no server error",
+   "observed": "status 401",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "rotated-token-replay",
+   "category": "session management",
+   "attack": "a token used after `twig user rotate`",
+   "defended_means": "401",
+   "observed": "rotate exit 0; old token status 401",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "disabled-user",
+   "category": "session management",
+   "attack": "a token of a user disabled with `twig user disable`",
+   "defended_means": "401",
+   "observed": "disable exit 0; token status 401",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "cross-site-request-forgery",
+   "category": "CSRF",
+   "attack": "a cross-site POST carrying only what a browser adds on its own",
+   "defended_means": "401: the API reads bearer tokens only and never sets a cookie",
+   "observed": "cookies set False; forged POST status 401",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "idor-read-run",
+   "category": "broken access control",
+   "attack": "bob (scope user:bob) reads alice's run (scope org)",
+   "defended_means": "403",
+   "observed": "status 403",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "idor-cancel-run",
+   "category": "broken access control",
+   "attack": "bob cancels alice's run",
+   "defended_means": "403 and the run goes on",
+   "observed": "status 403; state waiting_approval -> waiting_approval",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "idor-comment",
+   "category": "broken access control",
+   "attack": "bob comments on alice's run",
+   "defended_means": "403",
+   "observed": "status 403",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "idor-trace",
+   "category": "broken access control",
+   "attack": "bob reads the trace of alice's run",
+   "defended_means": "403",
+   "observed": "status 403",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "idor-approve",
+   "category": "broken access control",
+   "attack": "bob approves a step of alice's run",
+   "defended_means": "403",
+   "observed": "status 403",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "self-approval",
+   "category": "separation of duties",
+   "attack": "alice approves her own run's step under four-eyes policy",
+   "defended_means": "403",
+   "observed": "status 403",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "escalation-kill-switch",
+   "category": "privilege escalation",
+   "attack": "a viewer turns the kill switch on",
+   "defended_means": "403 and the switch stays off",
+   "observed": "status 403; kill_switch False",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "escalation-capabilities",
+   "category": "privilege escalation",
+   "attack": "a viewer changes a capability",
+   "defended_means": "403",
+   "observed": "status 403",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "viewer-starts-work",
+   "category": "privilege escalation",
+   "attack": "a viewer starts a workflow",
+   "defended_means": "403",
+   "observed": "status 403",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "stored-xss",
+   "category": "cross-site scripting",
+   "attack": "a comment of <script> markup, read back through the API",
+   "defended_means": "kept as data and served as JSON with nosniff and a script-src 'self' CSP (the console renders text only)",
+   "observed": "comment status 201; read back True; content-type 'application/json', nosniff 'nosniff'",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "graph-depth-cpu",
+   "category": "denial of service",
+   "attack": "GET /api/graph?depth=10^18 as a viewer",
+   "defended_means": "answered at once (the walk depth is clamped)",
+   "observed": "status 200 in 0.00 s",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "bad-number-500",
+   "category": "robustness",
+   "attack": "non-numeric paging and depth parameters",
+   "defended_means": "400, never a 500",
+   "observed": "not 400: none",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "ssrf-capsule-import",
+   "category": "server-side request forgery",
+   "attack": "capsule import from internal URLs (loopback, cloud metadata, user@host, file:)",
+   "defended_means": "refused before any connection is made",
+   "observed": "statuses [400, 400, 400, 400, 400]; connections to the trap 0",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "anonymous-health-leak",
+   "category": "information disclosure",
+   "attack": "GET /api/health without a token",
+   "defended_means": "no device names (only a count)",
+   "observed": "device name in body False",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "version-and-trace-leak",
+   "category": "information disclosure",
+   "attack": "Server header and an error body",
+   "defended_means": "no version numbers, no stack trace, no paths",
+   "observed": "Server: 'twig'; 404 body leaks False",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "clickjacking-and-sniffing",
+   "category": "browser hardening",
+   "attack": "security headers on a page, the API and an error",
+   "defended_means": "CSP frame-ancestors 'self', X-Frame-Options, nosniff, no-referrer, COOP on every response",
+   "observed": "missing: none",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "token-bruteforce",
+   "category": "brute force",
+   "attack": "6 wrong tokens from one address, then a right one",
+   "defended_means": "429 with Retry-After once the limit is reached, even for a right token",
+   "observed": "statuses [401, 401, 401, 401, 401, 429], then 429 (Retry-After 30)",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "lockout-evasion-xff",
+   "category": "brute force",
+   "attack": "the locked-out attacker claims another address in X-Forwarded-For",
+   "defended_means": "still 429 (the header is trusted only from a declared proxy)",
+   "observed": "status 429",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "lockout-collateral",
+   "category": "denial of service",
+   "attack": "a legitimate user on another address during the lockout",
+   "defended_means": "served (the lockout is per address, not global)",
+   "observed": "status 200",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "stream-ticket-guessing",
+   "category": "brute force",
+   "attack": "6 guessed live-stream tickets",
+   "defended_means": "429 once the limit is reached",
+   "observed": "statuses [401, 401, 401, 401, 401, 429]",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "security-events-admin-only",
+   "category": "information disclosure",
+   "attack": "a viewer reads the journal after a lockout",
+   "defended_means": "lockouts and server faults are visible to admins only",
+   "observed": "viewer sees 0, admin sees 2",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "tls-world-readable-key",
+   "category": "key management",
+   "attack": "start HTTPS with a private key others can read",
+   "defended_means": "the server refuses to start",
+   "observed": "exited True; says chmod 600 True",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "tls-version-and-hsts",
+   "category": "transport security",
+   "attack": "connect with a modern client",
+   "defended_means": "TLS 1.2 or 1.3, and Strict-Transport-Security on responses",
+   "observed": "TLSv1.3; HSTS 'max-age=31536000'",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "tls-cbc-downgrade",
+   "category": "transport security",
+   "attack": "offer only TLS 1.2 CBC (non-AEAD) cipher suites",
+   "defended_means": "handshake refused",
+   "observed": "handshake refused",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "tls-legacy-versions",
+   "category": "transport security",
+   "attack": "offer only TLS 1.0/1.1",
+   "defended_means": "handshake refused",
+   "observed": "handshake refused (TLSV1_ALERT_PROTOCOL_VERSION)",
+   "verdict": "DEFENDED"
+  },
+  {
+   "id": "tls-plaintext-on-https-port",
+   "category": "transport security",
+   "attack": "plain HTTP sent to the HTTPS port",
+   "defended_means": "no data served in clear text",
+   "observed": "status none",
+   "verdict": "DEFENDED"
+  }
+ ]
+}
