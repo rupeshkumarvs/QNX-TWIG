@@ -13,7 +13,9 @@
     "k_sigma": 1.0,
     "keep": 64,
     "miss_budget": 3,
-    "predictive": true
+    "predictive": true,
+    "miss_rate_ppm": 1000,
+    "rate_h": 4.5
   },
   "safe": {
     "desc": "600us + Exp(60us)",
@@ -106,8 +108,9 @@
       0.9881
     ],
     "rollback_by_layer": {
-      "predictive": 383,
-      "warmup": 8
+      "predictive": 382,
+      "warmup": 8,
+      "rate": 1
     },
     "rollback_before_first_miss": 329,
     "before_first_miss_ci95": [
@@ -128,11 +131,11 @@
       "max": 2
     },
     "predictive_fits": 30141,
-    "predictive_standdown_rate": 0.1158,
+    "predictive_standdown_rate": 0.1154,
     "model_status": {
-      "ok": 26651,
-      "dependent": 2606,
-      "heavy_tail": 884
+      "ok": 26664,
+      "dependent": 2600,
+      "heavy_tail": 877
     }
   },
   "very_risky": {
@@ -147,9 +150,9 @@
       1.0
     ],
     "rollback_by_layer": {
-      "predictive": 285,
+      "predictive": 283,
       "warmup": 113,
-      "budget": 2
+      "rate": 4
     },
     "rollback_before_first_miss": 254,
     "before_first_miss_ci95": [
@@ -163,18 +166,18 @@
     ],
     "detection_delay_cycles_after_first_miss": {
       "median": 27,
-      "max": 972
+      "max": 934
     },
     "misses_before_rollback": {
       "median": 0,
-      "max": 3
+      "max": 2
     },
-    "predictive_fits": 1431,
-    "predictive_standdown_rate": 0.218,
+    "predictive_fits": 1411,
+    "predictive_standdown_rate": 0.2055,
     "model_status": {
-      "ok": 1119,
-      "heavy_tail": 246,
-      "dependent": 66
+      "ok": 1121,
+      "heavy_tail": 225,
+      "dependent": 65
     }
   },
   "heavy_tail": {
@@ -182,41 +185,42 @@
     "true_p_window": 0.012134299961333084,
     "should_roll_back": true,
     "runs": 400,
-    "runs_with_real_miss": 375,
-    "rollbacks": 206,
+    "runs_with_real_miss": 372,
+    "rollbacks": 311,
     "rollback_rate_ci95": [
-      0.4661,
-      0.5636
+      0.7342,
+      0.8155
     ],
     "rollback_by_layer": {
-      "budget": 99,
-      "predictive": 49,
-      "warmup": 58
+      "rate": 171,
+      "budget": 36,
+      "predictive": 47,
+      "warmup": 57
     },
-    "rollback_before_first_miss": 12,
+    "rollback_before_first_miss": 20,
     "before_first_miss_ci95": [
-      0.0172,
-      0.0517
+      0.0326,
+      0.076
     ],
-    "rollbacks_without_any_miss": 12,
+    "rollbacks_without_any_miss": 20,
     "no_miss_rollback_ci95": [
-      0.0172,
-      0.0517
+      0.0326,
+      0.076
     ],
     "detection_delay_cycles_after_first_miss": {
-      "median": 2034,
-      "max": 13134
+      "median": 3168,
+      "max": 13753
     },
     "misses_before_rollback": {
       "median": 3,
-      "max": 7
+      "max": 4
     },
-    "predictive_fits": 76420,
-    "predictive_standdown_rate": 0.7836,
+    "predictive_fits": 63192,
+    "predictive_standdown_rate": 0.7471,
     "model_status": {
-      "heavy_tail": 53384,
-      "ok": 16535,
-      "dependent": 6501
+      "heavy_tail": 42137,
+      "ok": 15979,
+      "dependent": 5076
     }
   },
   "dependent": {
@@ -262,41 +266,42 @@
     "true_p_window": null,
     "should_roll_back": true,
     "runs": 400,
-    "runs_with_real_miss": 126,
+    "runs_with_real_miss": 125,
     "rollbacks": 400,
     "rollback_rate_ci95": [
       0.9905,
       1.0
     ],
     "rollback_by_layer": {
-      "predictive": 368,
-      "budget": 31,
+      "predictive": 360,
+      "budget": 15,
+      "rate": 24,
       "warmup": 1
     },
-    "rollback_before_first_miss": 274,
+    "rollback_before_first_miss": 275,
     "before_first_miss_ci95": [
-      0.6379,
-      0.7286
+      0.6405,
+      0.731
     ],
-    "rollbacks_without_any_miss": 274,
+    "rollbacks_without_any_miss": 275,
     "no_miss_rollback_ci95": [
-      0.6379,
-      0.7286
+      0.6405,
+      0.731
     ],
     "detection_delay_cycles_after_first_miss": {
-      "median": 1050,
+      "median": 731,
       "max": 4857
     },
     "misses_before_rollback": {
       "median": 0,
-      "max": 4
+      "max": 3
     },
-    "predictive_fits": 56527,
-    "predictive_standdown_rate": 0.5392,
+    "predictive_fits": 56016,
+    "predictive_standdown_rate": 0.5371,
     "model_status": {
-      "ok": 26050,
-      "dependent": 29641,
-      "heavy_tail": 836
+      "ok": 25929,
+      "dependent": 29218,
+      "heavy_tail": 869
     }
   }
 }

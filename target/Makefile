@@ -95,7 +95,7 @@ $(OUT)/unit_test: tests/unit_test.c include/twig/trace.h twigd/evt.c twigd/sha25
 # The deterministic guardrail core on scripted window sequences; its output
 # is compared with host/twig/guard.py by host/tests/test_guard_c.py.
 $(OUT)/guard_test: tests/guard_test.c twigd/guard.c twigd/guard.h | $(OUT)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -Itwigd -o $@ tests/guard_test.c twigd/guard.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -Itwigd -o $@ tests/guard_test.c twigd/guard.c -lm
 
 # End-to-end release timing (T15) against a running twigd: host/tests/test_release_c.py.
 $(OUT)/release_test: tests/release_test.c $(OUT)/libtwig.a

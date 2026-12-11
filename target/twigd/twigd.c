@@ -16,7 +16,9 @@
  *      since it was applied) the stricter warmup_guard applies instead.
  *      A sliding budget (>= miss_budget misses in the last 64 windows of a
  *      non-default configuration) catches sporadic misses that never reach
- *      the per-window count, e.g. heavy-tailed execution times.
+ *      the per-window count, and a rate test (a CUSUM on "this window had a
+ *      miss" against miss_rate_ppm) catches misses that are rarer still but
+ *      too frequent, e.g. heavy-tailed execution times (guard.c).
  *      This layer cannot be disabled.
  *   2. predictive: an extreme-value fit of window maxima may roll back
  *      earlier, but only when its model checks pass (enough windows,
@@ -121,6 +123,8 @@ static struct {
     uint32_t       tail_k_milli;         /* confidence multiplier k x 1000   */
     uint32_t       warmup_guard;         /* guard while a non-default config is new */
     uint32_t       miss_budget;          /* misses per TAIL_N windows of a non-default config */
+    uint32_t       miss_rate_ppm;        /* rate layer: allowed P(window has a miss); 0 = off */
+    uint32_t       rate_h_milli;         /* rate layer: CUSUM alarm threshold x 1000 */
     uint64_t       pulses_rejected;      /* pending count, logged once per tick */
     uint64_t       cmds_denied;          /* idem, for commands refused by credential */
     int            last_denied_pid;
@@ -281,6 +285,7 @@ static twig_guard_cfg_t guard_cfg(int slot)
     twig_guard_cfg_t g = { .guard = S.tab->guard_misses, .warmup_guard = S.warmup_guard,
                            .miss_budget = S.miss_budget, .tail_min = S.tail_min,
                            .window_cycles = S.cl[slot].window_cycles };
+    twig_guard_rate_params(&g, S.miss_rate_ppm / 1e6, S.rate_h_milli / 1000.0);   /* validated on set */
     return g;
 }
 
@@ -699,6 +704,8 @@ static int guard_rollback(int slot, const twig_window_t *w, uint64_t now, const 
                    ? "guardrail: deadline miss while the treatment was in warm-up"
                    : strcmp(mode, "budget") == 0
                    ? "guardrail: treatment exhausted its deadline-miss budget"
+                   : strcmp(mode, "rate") == 0
+                   ? "guardrail: treatment misses deadlines more often than miss_rate_ppm allows"
                    : "guardrail: treatment breached deadline budget", now);
     }
     return n;
@@ -1044,7 +1051,13 @@ static void do_command(rcvid_t rcvid, const twig_msg_cmd_t *m, const struct _msg
             if (m->value < 1 || m->value > 100000) { addr(r.reason, "warmup_guard must be 1..100000"); r.status = EINVAL; break; }
             S.warmup_guard = (uint32_t)m->value;
             tab_begin(); publish_guards(); tab_end();
-        } else { addr(r.reason, "unknown parameter (guard_misses|tick_ms|tail_risk_ppm|tail_min_windows|tail_k_milli|warmup_guard|miss_budget)"); r.status = ENOENT; break; }
+        } else if (!strcmp(key, "miss_rate_ppm")) {
+            if (m->value < 0 || m->value >= 50000) { addr(r.reason, "miss_rate_ppm must be 0..49999 (0 = off)"); r.status = EINVAL; break; }
+            S.miss_rate_ppm = (uint32_t)m->value;
+        } else if (!strcmp(key, "rate_h_milli")) {
+            if (m->value < 1 || m->value > 999999) { addr(r.reason, "rate_h_milli must be 1..999999"); r.status = EINVAL; break; }
+            S.rate_h_milli = (uint32_t)m->value;
+        } else { addr(r.reason, "unknown parameter (guard_misses|tick_ms|tail_risk_ppm|tail_min_windows|tail_k_milli|warmup_guard|miss_budget|miss_rate_ppm|rate_h_milli)"); r.status = ENOENT; break; }
         ev("\"ev\":\"config\",\"key\":\"%s\",\"value\":%" PRId64 ",\"by_pid\":%d", key, m->value, info->pid);
         break;
     case TWIG_MSG_STATUS:
@@ -1076,6 +1089,8 @@ int main(int argc, char **argv)
     S.tail_k_milli = 1000;
     S.warmup_guard = 1;                  /* any miss while a new config warms up */
     S.miss_budget = 3;                   /* misses per 64 windows of a non-default config */
+    S.miss_rate_ppm = 1000;              /* 0.1 % of windows may have a miss (= tail_risk_ppm) */
+    S.rate_h_milli = 4500;               /* see docs/STATISTICAL_VALIDATION.md, rate layer */
     uint64_t tick_ms = 10;
     int opt;
     S.ctl_gid = -1;
@@ -1127,9 +1142,10 @@ int main(int argc, char **argv)
     ev("\"ev\":\"twigd_start\",\"version\":\"%s\",\"proto\":%u,\"platform\":\"%s\",\"name\":\"%s\",\"pid\":%d,"
        "\"cycles_per_sec\":%" PRIu64 ",\"guard_misses\":%u,\"tick_ms\":%" PRIu64 ","
        "\"tail_risk_ppm\":%u,\"tail_min_windows\":%u,\"tail_k_milli\":%u,\"warmup_guard\":%u,\"miss_budget\":%u,"
-       "\"euid\":%ld,\"ctl_gid\":%ld",
+       "\"miss_rate_ppm\":%u,\"rate_h_milli\":%u,\"euid\":%ld,\"ctl_gid\":%ld",
        TWIG_VERSION, TWIG_PROTO, TWIG_PLATFORM, S.name, getpid(), S.cps, S.default_guard, tick_ms,
-       S.tail_risk_ppm, S.tail_min, S.tail_k_milli, S.warmup_guard, S.miss_budget, (long)geteuid(), S.ctl_gid);
+       S.tail_risk_ppm, S.tail_min, S.tail_k_milli, S.warmup_guard, S.miss_budget,
+       S.miss_rate_ppm, S.rate_h_milli, (long)geteuid(), S.ctl_gid);
 
     twig_rxmsg_t msg;
     struct _msg_info info;

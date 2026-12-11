@@ -44,7 +44,9 @@ show QNX timing or QNX kernel behaviour.
 | Reproduce | `cd host && python3 -m twig.evt_study --runs 200 --jobs 8 --no-predictive --miss-budget 1000000000`: `heavy_tail` has 196/200 runs with real misses but only 35/200 rollbacks, all in the warm-up window. With the budget (default 3): 168/400 rollbacks deterministic-only, 206/400 with both layers. |
 | Fix | Sliding miss budget: ≥ `miss_budget` (default 3) misses within the last 64 windows of a non-default configuration rolls back (`mode: "budget"`). Configurable at run time: `twigctl config miss_budget N`. |
 | Test | Scenario **E** (heavy-tail stress) rolls back by the budget layer; study `heavy_tail` row. |
-| Status | **PARTIALLY FIXED**: deterministic coverage now exists, but within 300 windows only 206/400 heavy-tail runs (51.5 %, CI 46.6–56.4 %) are rolled back. The rest keep missing rarely, inside the budget. See STATISTICAL_VALIDATION.md. Target-verified: no. |
+| Fix 2 | A miss-rate test in the deterministic core (`twigd/guard.c`, layer `rate`): a Bernoulli CUSUM on "this window had a miss" against the allowed rate `miss_rate_ppm` (default 1000) vs 10× that, alarm at `rate_h_milli`/1000 (4.5). It sees misses spaced too far apart for any fixed count over 64 windows. |
+| Test 2 | `guard_test.c` golden cases (three misses 100 windows apart trip `rate`, never below 0, reset on a new generation, safe configuration exempt); C/Python cross-check bit for bit on 3,000 windows (`test_guard_c.py`); the committed studies re-run. |
+| Status | **MOSTLY FIXED**: heavy-tail runs rolled back within 300 windows rose from 206/400 (51.5 %) to 311/400 (77.8 %, CI 73.4–81.6 %), and from 168 to 283 with the predictive layer off, with no new rollback of the safe, borderline-safe or dependent variants. The rest is a data limit (about 3.6 windows with a miss per run). The test's false-rollback horizon at the allowed rate is 28,700 windows (STATISTICAL_VALIDATION.md). Simulation only; target-verified: no. |
 
 ### T3 No protection while a new configuration warms up
 
