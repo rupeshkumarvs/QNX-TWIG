@@ -57,11 +57,11 @@ cd host && python3 -m twig bench run all --platform linux-sim
 | Claim | Evidence | Where |
 |---|---|---|
 | The three-minute demo works end to end: an A/B verdict, an unsafe treatment rolled back by the target and latched, a verified ledger | `ab-kalman` SHIP_TREATMENT (Δ −50.0 %, p = 0.0043); `guard-pf` REJECT_TREATMENT_GUARDRAIL, 2.4 ms from the first miss to the safe variant; latched re-run refused; ledger `ok`, anchored | `docs/evidence/sim/demo-linux-sim/` (commit 26c133f, 0 modified files) |
-| A new feature is enabled only at a cycle boundary; an application never sees a mid-cycle change | scenarios B and I: during 307 flag flips, 11 publications landed mid-cycle and the application's view still changed only at safe points (`view_changed_mid_cycle = 0`, 46 safe-point changes) | `docs/evidence/sim/twigbench-linux-sim/{B,I}/` |
+| A new feature is enabled only at a cycle boundary; an application never sees a mid-cycle change | scenarios B and I: during 300 flag flips, 11 publications landed mid-cycle and the application's view still changed only at safe points (`view_changed_mid_cycle = 0`, 46 safe-point changes) | `docs/evidence/sim/twigbench-linux-sim/{B,I}/` |
 | The target rolls back a degrading feature with no host in the loop | scenarios C, D and H: rollback, latch, experiment aborted, no host command before the rollback | `.../{C,D,H}/events.jsonl` |
 | The predictive layer stands down when its model is invalid | scenario E: `model: heavy_tail`, 0 predictive rollbacks, protected by the budget layer | `.../E/` |
 | The guardrail's trip rules work against ground truth | 400-run studies with Wilson CIs: 0/400 safe rollbacks, 391/400 risky detected (329 before any miss); the limits are stated | STATISTICAL_VALIDATION.md, `docs/evidence/sim/guardrail_study_*.json` |
-| The analyser's p-values are calibrated and never 0 | A/A rejection ≤ 5 % in the realistic cases; floor 1e-307 | `docs/evidence/sim/analyser_calibration.json` |
+| The analyser's p-values are calibrated and never 0 | A/A rejection ≤ 5 % in the realistic cases; floor 1e-300 | `docs/evidence/sim/analyser_calibration.json` |
 | Fail-safe on supervisor loss | scenarios F and F2: defaults restored, the loop keeps its 600 cycles | `.../{F,F2}/app.out` |
 | IPC abuse is bounded | scenario G: pulse flood counted, not logged per pulse; twigd stays responsive | `.../G/` |
 | Only authorised users can change state | scenario K: another uid gets EPERM and is logged; status stays open | `.../K/` |

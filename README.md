@@ -357,9 +357,9 @@ turns it off).
 | Case | Result |
 |---|---|
 | Safe variant | rolled back in 0/400 runs |
-| Risky variant | caught in 391/400 runs, 329 of them before any miss; layer 1 alone catches 11/400 within 307 windows |
+| Risky variant | caught in 391/400 runs, 329 of them before any miss; layer 1 alone catches 11/400 within 300 windows |
 | Borderline variant (a third of the risk threshold) | rolled back in 34/400 runs |
-| Heavy tail, Pareto α = 3: **the main limitation** | caught in 206/400 runs within 307 windows |
+| Heavy tail, Pareto α = 3: **the main limitation** | caught in 206/400 runs within 300 windows |
 
 Full tables: [docs/STATISTICAL_VALIDATION.md](docs/STATISTICAL_VALIDATION.md).
 
@@ -460,7 +460,7 @@ ledger, criterion by criterion. Full criteria and evidence:
 | F2 | Supervisor hang (twigd stopped) | twigd alive but silent (SIGSTOP): its heartbeat goes stale and the app falls back to its defaults | **PASS** | PASS |
 | G | IPC pressure | 400 000 forged pulses rejected, coalesced into 401 ledger lines; twigd answered 5/5 status calls during the flood | **PASS** | PASS |
 | H | Automatic rollback, no host in the loop | detected in 73 µs, rollback at `handler_prio` 40, PID back 6.7 ms after the miss, 0 host commands | **PASS** | PASS |
-| I | Cycle-boundary correctness | 307 flag flips, 120 safe-point changes, **0** mid-cycle view changes | **PASS** | PASS |
+| I | Cycle-boundary correctness | 300 flag flips, 120 safe-point changes, **0** mid-cycle view changes | **PASS** | PASS |
 | J | Application exits during an experiment | twigd sees the disconnect (`_PULSE_CODE_DISCONNECT`), aborts the experiment with the reason recorded, frees the slot | **PASS** | PASS |
 | K | Command authorisation by sender credentials | another uid's commands refused (`last_uid` 65534) via `ConnectClientInfo()` | INCONCLUSIVE in the full run (no uid switch); **PASS** on re-run after the fix (`on -u`) | PASS |
 | T | Kernel-trace root cause of a miss | `twig why` names `twigload` (prio 60, 3.02 ms of 4.31 ms); markers match the ledger | **PASS** (re-judged; FAIL as run) | INCONCLUSIVE by design (no kernel trace) |
