@@ -17,14 +17,15 @@ _COID = re.compile(r"coid:(0x[0-9a-fA-F]+|-?\d+)")
 
 
 def _kind(name: str) -> str:
-    n = name.split("/")[0]
-    if n.startswith("MSG_SENDPULSE") or n.startswith("MSG_DELIVER_EVENT"):
+    # compared without underscores: QNX 8.0's traceprinter prints MSG_SEND_PULSE, the API is MsgSendPulse
+    n = name.split("/")[0].replace("_", "")
+    if n.startswith("MSGSENDPULSE") or n.startswith("MSGDELIVEREVENT"):
         return "pulse"
-    if n.startswith("MSG_SEND"):
+    if n.startswith("MSGSEND"):
         return "send"
-    if n.startswith("MSG_RECEIVE") and "PULSE" not in n:
+    if n.startswith("MSGRECEIVE") and "PULSE" not in n:
         return "receive"
-    if n.startswith("MSG_REPLY") or n.startswith("MSG_ERROR"):
+    if n.startswith("MSGREPLY") or n.startswith("MSGERROR"):
         return "reply"
     return ""
 

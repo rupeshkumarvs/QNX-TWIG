@@ -9,7 +9,7 @@ qnx-target is only claimed when the ledger says platform=qnx and nothing says th
 real hardware is NOT inferred.
 """
 from __future__ import annotations
-import gzip, hashlib, json, os, pathlib, statistics
+import hashlib, json, os, pathlib, statistics
 
 from . import ledger, kev, ipc
 
@@ -40,9 +40,11 @@ def _json(p):
         return None
 
 
+TRACE_FILES = ("trace.txt.gz", "trace.txt", "trace.kev")    # traceprinter text first, the raw .kev otherwise
+
+
 def _trace_lines(p):
-    with (gzip.open(p, "rt", errors="replace") if str(p).endswith(".gz") else open(p, errors="replace")) as f:
-        return f.read().splitlines()
+    return kev.read_lines(p)
 
 
 def declared_execution(d: pathlib.Path):
@@ -104,7 +106,7 @@ def manifest(path: str) -> dict:
          "files": {"events.jsonl": {"sha256": sha256_file(evp), "events": len(evs)}},
          "ledger": {"ok": bool(ver.get("ok")), "events": ver.get("events"), "head": ver.get("head"), "anchored": ver.get("anchored")},
          "limitations": limits}
-    tr = _find(d, "trace.txt.gz", "trace.txt")
+    tr = _find(d, *TRACE_FILES)
     if tr:
         try:
             t = kev.parse(_trace_lines(tr))
@@ -194,7 +196,7 @@ def events(path: str) -> dict:
         out.append({"id": f"L{e.get('seq', ln)}", "t_ns": e.get("t"), "kind": e.get("ev"), "source": "ledger", "provenance": cls, "app": e.get("app"),
                     "ref": f"events.jsonl:{ln}", "data": {k: v for k, v in e.items() if k not in ("h", "t", "ev")}})
     align_ = {"aligned": False, "pairs": 0}
-    tr = _find(d, "trace.txt.gz", "trace.txt")
+    tr = _find(d, *TRACE_FILES)
     if tr:
         L = _trace_lines(tr)
         t = kev.parse(L)

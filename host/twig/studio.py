@@ -1,8 +1,8 @@
 """`twig` workbench commands: deck, port, ipc, contract, sched, faults, prov, check-supervisor."""
 from __future__ import annotations
-import argparse, gzip, json, os, pathlib, sys
+import argparse, json, os, pathlib, sys
 
-from . import deck, portability, ipc, contract as ctr, schedmodel, faults, vehicle, provenance, kev, build as bld, buildfile, spine, investigate, whatif as wif, dossier as dos, doctor as doc, explain as exp
+from . import deck, portability, ipc, contract as ctr, schedmodel, faults, vehicle, provenance, kev, kevbin, build as bld, buildfile, spine, investigate, whatif as wif, dossier as dos, doctor as doc, explain as exp
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 COMMANDS = ("deck", "port", "ipc", "contract", "sched", "faults", "prov", "check-supervisor", "build", "image", "run", "whatif", "dossier", "doctor", "explain", "voice")
@@ -42,6 +42,14 @@ def _out(o):
 
 
 def main(c: str, rest: list[str]) -> int:
+    try:
+        return _main(c, rest)
+    except kevbin.KevError as e:                  # a .kev this host cannot read: inconclusive, never a traceback
+        print(f"twig {c}: {e}", file=sys.stderr)
+        return 2
+
+
+def _main(c: str, rest: list[str]) -> int:
     if c == "deck":
         p = _p("deck")
         p.add_argument("source", nargs="?", default="model:fusion_overrun")
@@ -71,8 +79,7 @@ def main(c: str, rest: list[str]) -> int:
         p = _p("ipc")
         p.add_argument("trace")
         o = p.parse_args(rest)
-        op = gzip.open if o.trace.endswith(".gz") else open
-        L = op(o.trace, "rt", errors="replace").read().splitlines()
+        L = kev.read_lines(o.trace)
         tr = kev.parse(L)
         r = ipc.reconstruct(L, tr.cps)
         r["transactions"] = r["transactions"][:200]
@@ -95,8 +102,7 @@ def main(c: str, rest: list[str]) -> int:
             _out({k: v for k, v in r.items() if k != "policy"})
             return {"PASS": 0, "FAIL": 1}.get(r["verdict"], 2)
         else:
-            op = gzip.open if (o.trace or "").endswith(".gz") else open
-            L = op(o.trace, "rt", errors="replace").read().splitlines()
+            L = kev.read_lines(o.trace)
             tr = kev.parse(L)
             obs = ctr.observed_from_ipc(ipc.reconstruct(L, tr.cps), tr.names)
             r = ctr.check(con, obs)

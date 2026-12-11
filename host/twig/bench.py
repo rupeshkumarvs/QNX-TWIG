@@ -156,10 +156,15 @@ def collect(d: pathlib.Path) -> Evidence:
         # the anchor names one line: the event with that seq must carry that h
         lv["anchored"] = any(e.get("seq") == anchor.get("seq") and e.get("h") == anchor["head"] for e in events)
     trace = None
-    tt = d / "trace.txt"                     # scenario T on QNX: traceprinter's text of the kernel trace
-    if tt.exists() or tt.with_suffix(".txt.gz").exists():   # committed evidence keeps it gzipped
-        with kev.open_text(tt if tt.exists() else tt.with_suffix(".txt.gz")) as f:
-            trace = kev.analyze(f, events, lv, kev.read_names(d / "pids.txt"))
+    # scenario T on QNX: traceprinter's text of the kernel trace (committed evidence keeps it gzipped),
+    # else the trace.kev itself, decoded on this host by twig.kevbin (the analysis records which printer)
+    tp = next((p for p in (d / "trace.txt", d / "trace.txt.gz", d / "trace.kev") if p.exists()), None)
+    if tp:
+        try:
+            with kev.open_text(tp) as f:
+                trace = kev.analyze(f, events, lv, kev.read_names(d / "pids.txt"))
+        except ValueError as e:              # kevbin.KevError: a .kev this host cannot read
+            files["trace.out"] = files.get("trace.out", "") + f"\n{tp.name} unreadable: {e}"
     return Evidence(events, app, ctl, files, lv, trace)
 
 
@@ -291,7 +296,7 @@ def _print_trace_on_host(d: pathlib.Path, log) -> None:
     if not kev_file.exists() or txt.exists():
         return
     tp = host_traceprinter()
-    note = f"host traceprinter: {tp}" if tp else "host traceprinter: none found; trace.kev not printed"
+    note = f"host traceprinter: {tp}" if tp else "host traceprinter: none found; trace.kev is read directly (twig.kevbin)"
     if tp:
         r = _sh([tp, "-n", "-f", str(kev_file), "-o", str(txt)], timeout=600)
         note += f" exit {r.returncode}"

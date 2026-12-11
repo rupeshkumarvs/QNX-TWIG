@@ -1,9 +1,10 @@
 """Why did the deadline miss? Attribute TWIG deadline misses from a QNX kernel trace.
 
-  python3 -m twig why TRACE.txt [--events events.jsonl] [--names pids.txt] [--markdown]
+  python3 -m twig why TRACE.txt|TRACE.kev [--events events.jsonl] [--names pids.txt] [--markdown]
 
 Input is the TEXT that QNX's `traceprinter` prints for a `.kev` file written
-by `tracelogger` (docs/KERNEL_TRACE.md has the commands). libtwig and twigd
+by `tracelogger` (docs/KERNEL_TRACE.md has the commands), or the `.kev`
+itself, which twig.kevbin decodes into the same text on any host. libtwig and twigd
 insert user string events into that trace when a cycle misses its deadline
 and when a rollback is decided or completes (target/include/twig/trace.h):
 
@@ -50,12 +51,14 @@ from __future__ import annotations
 import argparse
 import bisect
 import gzip
+import io
 import json
 import pathlib
 import re
 import sys
 from dataclasses import dataclass, field
 
+from . import kevbin
 from . import ledger as ledger_mod
 
 MISS, ROLLBACK, APPLIED = 410, 411, 412          # target/include/twig/trace.h
@@ -67,6 +70,7 @@ _USR_STR = re.compile(r'^USREVENT\s*:\s*EVENT:\s*(\d+)\s*,?\s*STR:\s*"([^"]*)"(?
 _CLASS = re.compile(r"^([A-Z][A-Z_]*)\s*:\s*(\S+)\s*(.*)$")
 _KV = re.compile(r'([A-Za-z_][\w()]*):("[^"]*"|\S+)')
 _MSB = re.compile(r"msb:0x([0-9a-fA-F]+)")
+_SEQ = re.compile(r"sequence\s*=\s*(\d+)")
 
 
 def _int(v, default=None):
@@ -106,6 +110,9 @@ class Trace:
     user: list = field(default_factory=list)          # (t, cpu, code, text)
     starts: dict = field(default_factory=dict)        # cpu -> segment start times (bisect index)
     kertimes: list = field(default_factory=list)      # kercall times (bisect index)
+    lost: list = field(default_factory=list)          # buffer sequence gaps: {cpu, after_seq, seq, from_t, to_t}
+    int_events: int = 0                               # INT_ENTR/INT_EXIT lines: 0 means interrupts were not traced
+    printer: str | None = None                        # who turned the .kev into text, from the banner
     first_t: int | None = None
     last_t: int | None = None
 
@@ -136,14 +143,25 @@ class _Clock:
 
 
 def open_text(path):
-    """traceprinter text, plain or gzipped (committed evidence keeps trace.txt.gz)."""
+    """traceprinter text, plain or gzipped (committed evidence keeps trace.txt.gz), or the binary
+    .kev itself, decoded by twig.kevbin into the same line layout (raises kevbin.KevError if unreadable)."""
+    if kevbin.is_kev(path):
+        return io.StringIO("\n".join(kevbin.lines(kevbin.read(path))) + "\n")
     if str(path).endswith(".gz"):
         return gzip.open(path, "rt", encoding="utf-8", errors="replace")
     return open(path, encoding="utf-8", errors="replace")
 
 
+def read_lines(path) -> list[str]:
+    """The lines of a kernel trace: traceprinter text (plain or .gz) or a binary .kev."""
+    with open_text(path) as f:
+        return f.read().splitlines()
+
+
 def parse(lines) -> Trace:
     tr, clk = Trace(), _Clock()
+    seqs: dict[int, int] = {}                 # cpu -> last CONTROL :BUFFER sequence number
+    last_on: dict[int, int] = {}              # cpu -> time of its last event
     running: dict[int, tuple] = {}            # cpu -> (start, pid, tid, prio)
     in_int: dict[int, list] = {}              # cpu -> stack of INT_ENTR times
     last_args: dict | None = None
@@ -178,6 +196,8 @@ def parse(lines) -> Trace:
         if not m:
             if line[:1].isspace() and last_args is not None and _KV.search(line):
                 last_args.update(_kv(line))             # continuation of a multi-line event
+            elif line.startswith("TRACEPRINTER version") or line.startswith(" -- TWIG .kev reader"):
+                tr.printer = tr.printer or ("twig.kevbin" if "TWIG" in line else "traceprinter " + line.split()[-1])
             elif not (line.startswith("TRACEPRINTER") or line.strip().startswith("--")):
                 ignore(line)
             continue
@@ -190,10 +210,18 @@ def parse(lines) -> Trace:
             mm = _MSB.search(rest)
             if mm:
                 clk.msb, clk.last = int(mm.group(1), 16), None
+            sq = _SEQ.search(rest)
+            if sq:                                # a gap in a CPU's buffer sequence: its events in between are lost
+                t, n = clk.at(int(m.group(1), 16)), int(sq.group(1))
+                if cpu in seqs and n != seqs[cpu] + 1:
+                    tr.lost.append({"cpu": cpu, "after_seq": seqs[cpu], "seq": n,
+                                    "from_t": last_on.get(cpu, tr.first_t or 0), "to_t": t})
+                seqs[cpu] = n
             continue
         t = clk.at(int(m.group(1), 16))
         tr.first_t = t if tr.first_t is None else min(tr.first_t, t)
         tr.last_t = t if tr.last_t is None else max(tr.last_t, t)
+        last_on[cpu] = t
         u = _USR_STR.match(rest)
         if u:
             tr.user.append((t, cpu, int(u.group(1)), u.group(2)))
@@ -210,8 +238,10 @@ def parse(lines) -> Trace:
             if not _thread_event(tr, running, t, cpu, name[2:], args):
                 ignore(line)                     # a thread event without a usable pid/tid
         elif cls.startswith("INT_ENTR"):
+            tr.int_events += 1
             in_int.setdefault(cpu, []).append(t)
         elif cls.startswith("INT_EXIT"):
+            tr.int_events += 1
             if in_int.get(cpu):
                 start = in_int[cpu].pop()
                 if not in_int[cpu]:
@@ -329,12 +359,21 @@ def explain_miss(tr: Trace, mk: dict, names: dict) -> dict:
     cps, t1, cpu = tr.cps, mk["t"], mk["cpu"]
     dur, budget = mk.get("dur_ns") or 0, mk.get("budget_ns") or 0
     res = {k: mk.get(k) for k in ("app", "win", "cyc", "gen", "dur_ns", "budget_ns")}
+    if not (isinstance(dur, int) and isinstance(budget, int)):   # a damaged marker: say so, never crash
+        res.update({"cpu": cpu, "cause": {"kind": "undetermined", "text": "the miss marker's dur_ns or budget_ns is not a number"}})
+        return res
     res.update({"cpu": cpu, "t_s": round(t1 / cps, 6) if cps else None, "excess_ns": dur - budget})
     if not cps:
         res["cause"] = {"kind": "undetermined", "text": "no TRACE_CYCLES_PER_SEC header: cannot place the cycle"}
         return res
     w0 = t1 - dur * cps / 1e9
     win = t1 - w0
+    gaps = [g for g in tr.lost if g["from_t"] < t1 and g["to_t"] > w0]
+    if gaps:                                     # fail closed: events of this cycle may be missing
+        res["trace_loss"] = gaps
+        res["cause"] = {"kind": "undetermined", "text": f"the trace lost buffer(s) on CPU "
+                        f"{', '.join(str(g['cpu']) for g in gaps)} inside the cycle: events are missing, so no cause is claimed"}
+        return res
     cur = _running_at(tr, cpu, t1)
     if cur is None:
         res["cause"] = {"kind": "undetermined", "text": f"no THRUNNING event covers CPU {cpu} at the marker"}
@@ -364,7 +403,8 @@ def explain_miss(tr: Trace, mk: dict, names: dict) -> dict:
               for (pid, tid), r in ran.items() if (pid, tid) != loop]
     others.sort(key=lambda x: (-(x["ran_while_loop_ready_ns"] or 0), -x["ran_ns"]))
     res["others"] = others[:10]
-    res["interrupts_ns"] = round(tr.ns(sum(_overlap(a, b, w0, t1) for a, b in tr.interrupts.get(cpu, []))))
+    res["interrupts_ns"] = (round(tr.ns(sum(_overlap(a, b, w0, t1) for a, b in tr.interrupts.get(cpu, []))))
+                            if tr.int_events else None)     # None: no INT_ENTR/INT_EXIT in the trace, not "0 ms"
     calls: dict[str, int] = {}
     k = bisect.bisect_left(tr.kertimes, w0)
     for t, c, call in tr.kercalls[k:]:
@@ -468,7 +508,8 @@ def analyze(lines, events: list[dict] | None = None, ledger_check: dict | None =
                      "sysname": tr.header.get("TRACE_SYSNAME"), "release": tr.header.get("TRACE_SYS_RELEASE"),
                      "lines": tr.lines, "events": tr.events, "ignored_lines": tr.ignored,
                      "ignored_examples": tr.ignored_examples, "twig_markers": len(mks),
-                     "span_s": round((tr.last_t - tr.first_t) / tr.cps, 6) if tr.cps and tr.events else None},
+                     "printer": tr.printer, "lost_buffers": len(tr.lost),
+                     "span_s": round((tr.last_t - tr.first_t) / tr.cps, 6) if tr.cps and tr.first_t is not None else None},
            "ledger": ledger_check, "misses": misses, "rollbacks": rbs}
     res["summary"] = _summary(res)
     return res
@@ -496,7 +537,8 @@ def markdown(res: dict) -> str:
     t = res["trace"]
     out = ["# Why did the deadline miss? (kernel trace)", "",
            f"Trace: {t['events']} events on {t['cpus'] or '?'} CPU(s), {t['cycles_per_sec'] or '?'} cycles/s, "
-           f"sysname `{t['sysname']}`, {t['ignored_lines']} unparsed lines ignored, {t['twig_markers']} TWIG markers.",
+           f"sysname `{t['sysname']}`, {t['ignored_lines']} unparsed lines ignored, {t['twig_markers']} TWIG markers"
+           f"; text from {t.get('printer') or 'an unnamed printer'}, {t.get('lost_buffers', 0)} lost buffer(s).",
            ""]
     lc = res.get("ledger")
     if lc is not None:
@@ -509,7 +551,8 @@ def markdown(res: dict) -> str:
         if m.get("loop"):
             out.append(f"- loop: {_label(m['loop'])}; ran {_ms(m['loop_running_ns'])}, "
                        f"other states {json.dumps(m['loop_states_ns'])}, trace coverage {m.get('coverage')}")
-            out.append(f"- interrupts on CPU {m['cpu']} in the cycle: {_ms(m['interrupts_ns'])}; "
+            irq = "not traced (no INT_ENTR/INT_EXIT events)" if m["interrupts_ns"] is None else _ms(m["interrupts_ns"])
+            out.append(f"- interrupts on CPU {m['cpu']} in the cycle: {irq}; "
                        f"loop kernel calls: {json.dumps(m['loop_kernel_calls'])}")
         if m.get("others"):
             out += ["", "| Thread | Priority | Ran in the cycle | While the loop was ready |", "|---|---|---|---|"]
@@ -538,14 +581,63 @@ def markdown(res: dict) -> str:
 
 
 # -------------------------------------------------------------------- cli --
+def perfetto(tr: Trace, res: dict, names: dict | None = None) -> dict:
+    """The trace as Chrome/Perfetto trace-event JSON (open it in ui.perfetto.dev): one track per CPU
+    showing which thread ran, interrupts, each missed cycle as a slice carrying its cause, TWIG markers
+    and lost buffers. Times are the trace's own (ClockCycles converted to microseconds)."""
+    if not tr.cps:
+        raise ValueError("no TRACE_CYCLES_PER_SEC header: cannot place events in time")
+    names, k = names or {}, 1e6 / tr.cps
+    us = lambda t: round(t * k, 3)
+    ev = [{"ph": "M", "pid": 1, "name": "process_name", "args": {"name": "QNX kernel trace (twig why)"}}]
+    track = lambda tid, name: ev.append({"ph": "M", "pid": 1, "tid": tid, "name": "thread_name", "args": {"name": name}})
+    for cpu in sorted(tr.segments.keys() | tr.interrupts.keys()):
+        track(cpu, f"CPU {cpu}")
+        for s, e, pid, tid, prio in tr.segments.get(cpu, []):
+            w = _who(tr, pid, tid, prio, names)
+            ev.append({"ph": "X", "cat": "run", "pid": 1, "tid": cpu, "ts": us(s), "dur": round((e - s) * k, 3),
+                       "name": _label(w), "args": w})
+        if tr.interrupts.get(cpu):
+            track(2000 + cpu, f"CPU {cpu} interrupts")
+            ev += [{"ph": "X", "cat": "interrupt", "pid": 1, "tid": 2000 + cpu, "ts": us(s), "dur": round((e - s) * k, 3),
+                    "name": "interrupt"} for s, e in tr.interrupts[cpu]]
+    track(1000, "TWIG deadline misses and markers")
+    for m in res["misses"]:
+        if m.get("t_s") is None or not isinstance(m.get("dur_ns"), int):
+            continue                              # a damaged marker has no window to draw
+        ev.append({"ph": "X", "cat": "miss", "pid": 1, "tid": 1000, "ts": round(m["t_s"] * 1e6 - m["dur_ns"] / 1e3, 3),
+                   "dur": m["dur_ns"] / 1e3, "name": f"deadline miss: {m.get('app')} window {m.get('win')}",
+                   "args": {x: m[x] for x in ("app", "win", "cyc", "cpu", "dur_ns", "budget_ns", "excess_ns", "cause", "ledger") if x in m}})
+    for r in res["rollbacks"]:
+        if r.get("t_s") is not None:
+            ev.append({"ph": "i", "s": "g", "cat": "marker", "pid": 1, "tid": 1000, "ts": round(r["t_s"] * 1e6, 3),
+                       "name": f"twig {r.get('kind')}", "args": r})
+    if tr.lost:
+        track(1001, "trace loss (events missing)")
+        ev += [{"ph": "X", "cat": "loss", "pid": 1, "tid": 1001, "ts": us(g["from_t"]), "dur": round((g["to_t"] - g["from_t"]) * k, 3),
+                "name": f"CPU {g['cpu']} lost buffers {g['after_seq'] + 1}..{g['seq'] - 1}", "args": g} for g in tr.lost]
+    return {"traceEvents": ev, "displayTimeUnit": "ms",
+            "otherData": {"tool": "twig why", "text_from": tr.printer, "sysname": tr.header.get("TRACE_SYSNAME"),
+                          "release": tr.header.get("TRACE_SYS_RELEASE"), "cycles_per_sec": tr.cps}}
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="twig why", description=__doc__.split("\n\n")[0])
-    ap.add_argument("trace", help="traceprinter text output (e.g. trace.txt)")
+    ap.add_argument("trace", help="traceprinter text output (trace.txt[.gz]) or the binary trace.kev itself")
     ap.add_argument("--events", help="twigd ledger (events.jsonl) to tie markers to ledger lines")
     ap.add_argument("--names", help="'PID NAME' lines (e.g. pids.txt from scenario T)")
     ap.add_argument("--markdown", action="store_true")
+    ap.add_argument("--perfetto", metavar="OUT.json", help="also write the timeline as trace-event JSON for ui.perfetto.dev")
     o = ap.parse_args(argv)
-    res = analyze_path(o.trace, o.events, o.names)
+    try:
+        res = analyze_path(o.trace, o.events, o.names)
+        if o.perfetto:
+            tl = perfetto(parse(read_lines(o.trace)), res, read_names(o.names) if o.names else {})
+            with open(o.perfetto, "w", encoding="utf-8") as f:
+                json.dump(tl, f, separators=(",", ":"))
+    except (OSError, ValueError) as e:            # KevError is a ValueError
+        print(f"twig why: {e}", file=sys.stderr)
+        return 2
     print(markdown(res) if o.markdown else json.dumps(res, indent=2))
     return 0 if res["misses"] or res["trace"]["events"] else 1
 
