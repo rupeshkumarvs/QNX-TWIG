@@ -34,10 +34,12 @@
  * usage: ecu_thermal [-p prio] [-P period_us] [-b budget_us] [-D deadline_us] [-w window]
  *                    [-d seconds] [-s seed] [-T pareto_alpha] [-c cpu]
  *
- * -D: the actuator command is due this long after each release (default: the
- * period). Every cycle passes its release time to twig_cycle_begin_at(), so a
- * cycle that was preempted before it began, and finished after release +
- * deadline, is a miss even if its own compute fitted the budget.
+ * -D: the actuator command is due this long after each release. With -D every
+ * cycle passes its release time to twig_cycle_begin_at(), so a cycle that was
+ * preempted before it began, and finished after release + deadline, is a miss
+ * even if its own compute fitted the budget. Without -D only execution time is
+ * judged (release timing is opt-in: on a Linux host without real-time
+ * scheduling, wake-up latency alone can exceed a short deadline).
  */
 #include <twig/twig.h>
 
@@ -242,7 +244,8 @@ int main(int argc, char **argv)
 
     while (!stop && (!limit || cycles < limit)) {
         uint64_t release = (uint64_t)next.tv_sec * 1000000000ull + (uint64_t)next.tv_nsec;
-        if (twig_cycle_begin_at(t, release)) {      /* safe point; release timed */
+        if (deadline_us ? twig_cycle_begin_at(t, release)   /* safe point; release timed */
+                        : twig_cycle_begin(t)) {            /* safe point */
             gen_changes++;
             pid.init = 0;
             if (twig_orphaned(t) && !fallback_cycle) {
