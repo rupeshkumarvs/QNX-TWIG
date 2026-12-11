@@ -69,7 +69,18 @@ int main(void)
 
     /* protocol layout: the reply carries a NUL-terminated ledger head */
     CHECK(sizeof(((twig_reply_cmd_t *)0)->ledger_head) == 65);
-    CHECK(TWIG_PROTO == 2u);
+    CHECK(TWIG_PROTO == 3u);
+
+    /* T15: a cycle is judged on its execution AND, when its release is
+     * known, on its response time from release. */
+    const uint64_t B = 2000000, D = 4000000;
+    CHECK(twig_cycle_verdict(1000000, TWIG_RESP_UNKNOWN, B, D) == 0);
+    CHECK(twig_cycle_verdict(2500000, TWIG_RESP_UNKNOWN, B, D) == TWIG_OVER_BUDGET);
+    CHECK(twig_cycle_verdict(1000000, 3900000, B, D) == 0);            /* delayed, still in time */
+    CHECK(twig_cycle_verdict(1000000, 4000000, B, D) == 0);            /* exactly at the deadline */
+    CHECK(twig_cycle_verdict(1000000, 4000001, B, D) == TWIG_LATE);    /* preempted before it began */
+    CHECK(twig_cycle_verdict(2500000, 5000000, B, D) == (TWIG_OVER_BUDGET | TWIG_LATE));
+    CHECK(twig_cycle_verdict(B, B, B, D) == 0);                        /* at the budget is not over */
 
     /* kernel-trace marker strings: the exact text host/twig/kev.py parses
      * (host/tests/test_kev.py checks the same strings) */

@@ -108,7 +108,7 @@ simulation.
 | Demo and evidence package (`scripts/evidence.sh`) | **verified on QNX 8.0 virtual machines**, x86_64 (QEMU/KVM) and aarch64le (emulated ARM) (`docs/evidence/qnx/`), not on hardware; also on linux-sim |
 | Scenarios A–K | **QNX 8.0 (VM): 11 PASS, 0 FAIL, 1 INCONCLUSIVE** (K after a re-run); 12/12 PASS on linux-sim |
 | Scenario T, kernel-trace root cause | **QNX 8.0 (VM): PASS** after a parser fix (FAIL as run); names the interfering thread and its time from the real QNX kernel trace |
-| Host tests | 323/323 pass |
+| Host tests | 354/354 pass |
 | Console under attack (`scripts/attack.py`) | 47 attacks on a live `twig serve`: **47 DEFENDED, 0 VULNERABLE** (host software; not QNX) |
 | twigd fuzzed (libFuzzer, ASan + UBSan) | 3 memory-safety bugs found and fixed; then 3 208 276 inputs in 15 minutes, 0 crashes (linux-sim) |
 | One-command scorecard (`scripts/judge.sh`, Docker image) | on QNX 8.0 (VM), x86_64 and emulated aarch64le alike: 15 PASS, 0 FAIL, 0 BLOCKED, browser row skipped; on linux-sim: 15 PASS, 1 BLOCKED (QNX); in Docker the browser row is SKIPPED |

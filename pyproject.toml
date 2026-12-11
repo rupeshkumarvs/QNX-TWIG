@@ -1,0 +1,43 @@
+# The host tools as an installable package: `pip install .` gives the
+# `twig` command (gate, why, sig verify, the console, the Exchange, the
+# analyser). Standard library only: no runtime dependencies. TwigBench and
+# the target build need a checkout of the repository (they compile target/).
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qnx-twig"
+dynamic = ["version"]
+description = "Deterministic, evidence-first guardrails and A/B experiments for QNX real-time loops: host tools"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {file = "LICENSE"}
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+twig = "twig.__main__:main"
+twig-analyze = "twig_analyze:main"
+
+[tool.setuptools]
+package-dir = {"" = "host"}
+py-modules = ["twig_analyze"]
+packages = ["twig"]
+
+[tool.setuptools.dynamic]
+version = {attr = "twig.__version__"}
+
+[tool.setuptools.package-data]
+twig = ["web/*", "geo/*", "data/kb/*", "data/evals/*"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 130
+
+[tool.ruff.lint]
+# Bug-shaped findings only (syntax errors, undefined names, unused names and
+# imports); style is left to the neighbouring code.
+select = ["E9", "F"]

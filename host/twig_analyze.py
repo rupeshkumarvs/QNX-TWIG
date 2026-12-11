@@ -12,6 +12,13 @@ Per experiment:
     the result stays valid even if someone watched it while it ran;
   * latency: one-sided paired non-inferiority test on block p99, margin 10 %
     of the control p99;
+  * estimates beside the tests (under "effect", so the tested fields keep
+    their meaning): the (1 - alpha) confidence interval of the mean paired
+    difference, also in % of the control mean, the standardised effect d_z,
+    the smallest difference this many pairs could detect with 80 % power, and
+    the confidence interval of the treatment/control p99 ratio;
+  * with --plan-effect PCT: the pairs (and blocks) needed to detect a PCT %
+    change with the chosen power, from the variance this run observed;
   * guardrail trips and measured on-target rollback latency.
 
 Standard library only, so it also runs with python3 on the QNX target.
@@ -74,6 +81,106 @@ def betainc(a: float, b: float, x: float) -> float:
     if x < (a + 1.0) / (a + b + 2.0):
         return math.exp(lbt) * _betacf(a, b, x) / a
     return 1.0 - math.exp(lbt) * _betacf(b, a, 1.0 - x) / b
+
+
+def t_ppf(q: float, df: float) -> float:
+    """Quantile of Student's t (inverse of t_cdf) by bisection: t_cdf is
+    monotone, so 200 halvings of a bracketing interval reach double precision."""
+    if not 0.0 < q < 1.0:
+        raise ValueError("t_ppf needs 0 < q < 1")
+    if q < 0.5:
+        return -t_ppf(1.0 - q, df)
+    lo, hi = 0.0, 1.0
+    while t_cdf(hi, df) < q:
+        lo, hi = hi, hi * 2.0
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        if t_cdf(mid, df) < q:
+            lo = mid
+        else:
+            hi = mid
+        if hi - lo <= 1e-12 * max(1.0, hi):
+            break
+    return 0.5 * (lo + hi)
+
+
+def _phi(x: float) -> float:
+    return 0.5 * math.erfc(-x / math.sqrt(2.0))
+
+
+def nct_sf(x: float, df: float, ncp: float, steps: int = 2000) -> float:
+    """P(T > x) for the noncentral t with df degrees of freedom and
+    noncentrality ncp. T = (Z + ncp) / W with W = sqrt(chi2_df / df), so
+    P(T > x) = E_W[Phi(ncp - x W)]; the expectation is integrated with
+    Simpson's rule over W within 12 of its standard deviations of 1."""
+    sw = 1.0 / math.sqrt(2.0 * df)
+    lo, hi = max(0.0, 1.0 - 12.0 * sw), 1.0 + 12.0 * sw
+    h = (hi - lo) / steps
+    k = df / 2.0
+    lc = math.log(2.0 * df) - math.lgamma(k) - k * math.log(2.0)
+
+    def f(w):
+        if w <= 0.0:
+            return 0.0 if df > 1 else math.exp(lc) * _phi(ncp)   # df = 1: W = |Z| has density 2*phi(0) at 0
+        v = df * w * w                                            # density of W from the chi-square of v
+        dens = math.exp(lc + math.log(w) + (k - 1.0) * math.log(v) - v / 2.0)
+        return dens * _phi(ncp - x * w)
+    acc = f(lo) + f(hi)
+    for i in range(1, steps):
+        acc += (4.0 if i % 2 else 2.0) * f(lo + i * h)
+    return min(1.0, max(0.0, acc * h / 3.0))
+
+
+def power_paired(n: int, effect: float, sd_d: float, alpha: float) -> float:
+    """Exact power of the two-sided paired t-test with n pairs against a true
+    mean difference `effect` when pair differences have sd `sd_d`, from the
+    noncentral t (checked against simulation and power tables in the tests)."""
+    if n < 2 or sd_d <= 0:
+        return float("nan")
+    df, ncp = n - 1, abs(effect) * math.sqrt(n) / sd_d
+    tc = t_ppf(1.0 - alpha / 2.0, df)
+    return nct_sf(tc, df, ncp) + (1.0 - nct_sf(-tc, df, ncp))
+
+
+def pairs_needed(effect: float, sd_d: float, alpha: float, power: float = 0.8, cap: int = 10**7):
+    """Smallest number of pairs whose paired t-test reaches `power` for a true
+    difference `effect`. None when the effect is zero or the cap is passed."""
+    if effect == 0 or sd_d <= 0 or not 0 < power < 1:
+        return None
+    hi = 2
+    while power_paired(hi, effect, sd_d, alpha) < power:
+        hi *= 2
+        if hi > cap:
+            return None
+    lo = max(2, hi // 2)
+    while lo < hi:                               # power grows with n: binary search
+        mid = (lo + hi) // 2
+        if power_paired(mid, effect, sd_d, alpha) >= power:
+            hi = mid
+        else:
+            lo = mid + 1
+    return lo
+
+
+def mde(n: int, sd_d: float, alpha: float, power: float = 0.8) -> float:
+    """Smallest true |difference| that n pairs detect with `power`: power
+    grows with the effect, so bisection inverts power_paired."""
+    lo, hi = 0.0, sd_d
+    while power_paired(n, hi, sd_d, alpha) < power:
+        lo, hi = hi, hi * 2.0
+    for _ in range(60):
+        mid = 0.5 * (lo + hi)
+        if power_paired(n, mid, sd_d, alpha) < power:
+            lo = mid
+        else:
+            hi = mid
+    return hi
+
+
+def mean_ci(d: list[float], alpha: float) -> tuple[float, float]:
+    """(1 - alpha) t interval of the mean of d."""
+    m, h = mean(d), t_ppf(1.0 - alpha / 2.0, len(d) - 1) * sd(d) / math.sqrt(len(d))
+    return m - h, m + h
 
 
 def t_cdf(t: float, df: float) -> float:
@@ -201,6 +308,7 @@ def analyse(x: Experiment, higher_is_better: bool = False) -> dict:
                        "t": tstat, "p": p, "p_always_valid": msprt_pvalue(d)}
         if sd(d) == 0.0 and mean(d) != 0.0:
             r["metric"]["note"] = "every pair had the same difference: the t-test degenerates; p is a floor, not an estimate"
+        r["effect"] = _effect(d, c, higher_is_better)
     dl, cl, tl = pairs(x.blocks, "p99_ns")
     if len(dl) >= 2:
         margin = NONINF_MARGIN * mean(cl)
@@ -215,8 +323,49 @@ def analyse(x: Experiment, higher_is_better: bool = False) -> dict:
                             "margin_ns": margin, "p_noninferior": p_ni}
         if s == 0.0:
             r["latency_p99"]["note"] = "no variance across pairs: decided by the sign of mean(diff) - margin"
+        if all(v > 0 for v in cl + tl):
+            # per-pair log ratio: its t interval, exponentiated, bounds the
+            # geometric-mean ratio of treatment to control p99
+            lr = [math.log(b / a) for a, b in zip(cl, tl)]
+            lo, hi = mean_ci(lr, ALPHA) if sd(lr) > 0 else (mean(lr), mean(lr))
+            r.setdefault("effect", {})["p99_ratio"] = {"estimate": math.exp(mean(lr)),
+                                                       "ci": [math.exp(lo), math.exp(hi)]}
     r["verdict"] = verdict(r, higher_is_better)
     return r
+
+
+def _effect(d: list[float], c: list[float], higher_is_better: bool) -> dict:
+    """Estimates for the metric difference; nothing here changes a verdict."""
+    s, cm, n = sd(d), mean(c), len(d)
+    e: dict = {"confidence": 1.0 - ALPHA, "pairs": n}
+    if s == 0.0:
+        e["delta_ci"] = [mean(d), mean(d)]
+        e["note"] = "no variance across pairs: the interval is a point and power is undefined"
+    else:
+        e["delta_ci"] = list(mean_ci(d, ALPHA))
+        e["sd_d"] = s
+        e["d_z"] = mean(d) / s
+        e["mde_80"] = mde(n, s, ALPHA)
+    if cm:
+        e["delta_pct_ci"] = sorted(100.0 * v / cm for v in e["delta_ci"])
+        if "mde_80" in e:
+            e["mde_80_pct"] = 100.0 * e["mde_80"] / abs(cm)
+    return e
+
+
+def plan(r: dict, effect_pct: float, power: float = 0.8) -> dict | None:
+    """Pairs needed to detect a change of effect_pct % of this run's control
+    mean, using this run's spread of pair differences as the pilot estimate."""
+    m, e = r.get("metric"), r.get("effect") or {}
+    if not m or not m.get("control_mean") or "sd_d" not in e:
+        return None
+    sd_d = e["sd_d"]
+    effect = abs(m["control_mean"]) * effect_pct / 100.0
+    n = pairs_needed(effect, sd_d, ALPHA, power)
+    return {"effect_pct": effect_pct, "power": power, "alpha": ALPHA, "sd_of_pair_differences": sd_d,
+            "pairs_needed": n, "blocks_needed": 2 * n if n else None,
+            "pilot_pairs": e["pairs"], "note": "the variance is estimated from this run; with few pilot pairs "
+            "it is uncertain, so treat the count as a lower bound"}
 
 
 def verdict(r: dict, higher_is_better: bool) -> str:
@@ -236,9 +385,13 @@ def verdict(r: dict, higher_is_better: bool) -> str:
     return "INCONCLUSIVE"
 
 
-def summarise(path: str, higher_is_better: bool = False) -> dict:
+def summarise(path: str, higher_is_better: bool = False, plan_effect: float | None = None,
+              power: float = 0.8) -> dict:
     exps, applied, other = load(path)
     results = [analyse(x, higher_is_better) for x in exps.values()]
+    if plan_effect is not None:
+        for r in results:
+            r["plan"] = plan(r, plan_effect, power)
     aa = [r for r in results if r["id"].startswith("aa") and "metric" in r]
     lat = sorted(a["latency_us"] for a in applied)
     out = {"experiments": results,
@@ -287,6 +440,21 @@ def markdown(s: dict) -> str:
                      f"{fmt_p(m.get('p_always_valid'))} | "
                      f"{fmt(l.get('control_ns', 0) / 1000 if l else None, '%.1f')}→"
                      f"{fmt(l.get('treatment_ns', 0) / 1000 if l else None, '%.1f')} | **{r['verdict']}** |")
+    est = [r for r in s["experiments"] if r.get("effect")]
+    if est:
+        f2 = lambda v: "–" if v is None else f"{v:+.1f}"
+        lines += ["", f"| experiment | metric Δ% {100 * (1 - ALPHA):.0f} % CI | d_z | smallest Δ% detectable (80 % power) | "
+                      "p99 ratio T/C (CI) | pairs needed |", "|---|---|---|---|---|---|"]
+        for r in est:
+            e, pl = r["effect"], r.get("plan")
+            ci = e.get("delta_pct_ci")
+            pr = e.get("p99_ratio")
+            need = ("–" if not pl else f"{pl['pairs_needed']} for ±{pl['effect_pct']:g} %" if pl["pairs_needed"]
+                    else "over 10^7")
+            lines.append(f"| {r['id']} | {f2(ci[0]) + ' … ' + f2(ci[1]) if ci else '–'} | "
+                         f"{'%.2f' % e['d_z'] if 'd_z' in e else '–'} | "
+                         f"{'±%.1f' % e['mde_80_pct'] if 'mde_80_pct' in e else '–'} | "
+                         f"{'%.3f (%.3f … %.3f)' % (pr['estimate'], *pr['ci']) if pr else '–'} | {need} |")
     rb, aa = s["rollback_latency_us"], s["aa_calibration"]
     lines += ["", f"- On-target rollback latency, all applications (first deadline miss → safe variant running): "
                   f"n={rb['n']}, p50={rb['p50']} µs, max={rb['max']} µs",
@@ -346,16 +514,21 @@ def main(argv=None) -> int:
                     help="p99 non-inferiority margin as a fraction of control (default 0.10)")
     ap.add_argument("--follow", action="store_true", help="live: re-analyse as the log grows")
     ap.add_argument("--interval", type=float, default=1.0)
+    ap.add_argument("--plan-effect", type=float, metavar="PCT",
+                    help="pairs needed to detect a PCT %% change of the metric, from this run's variance")
+    ap.add_argument("--power", type=float, default=0.8, help="power for --plan-effect (default 0.8)")
     a = ap.parse_args(argv)
     if not 0 < a.alpha < 1 or a.margin < 0:
         ap.error("need 0 < alpha < 1 and margin >= 0")
+    if a.plan_effect is not None and (a.plan_effect <= 0 or not 0 < a.power < 1):
+        ap.error("need --plan-effect > 0 and 0 < --power < 1")
     ALPHA, NONINF_MARGIN = a.alpha, a.margin
     if a.follow:
         try:
             follow(a.events, a.higher_is_better, a.interval)
         except KeyboardInterrupt:
             return 0
-    s = summarise(a.events, a.higher_is_better)
+    s = summarise(a.events, a.higher_is_better, a.plan_effect, a.power)
     print(markdown(s) if a.markdown else json.dumps(s, indent=2))
     return 0
 

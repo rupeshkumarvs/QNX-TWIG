@@ -113,7 +113,15 @@ traceprinter -n -f /tmp/trace.kev -o /tmp/trace.txt
 ```
 
 Open `trace.kev` in the Momentics IDE System Profiler as an independent check
-of what `twig why` reports.
+of what `twig why` reports. Without Momentics, add `--chrome-trace timeline.json`
+and open the file in [ui.perfetto.dev](https://ui.perfetto.dev) or
+`chrome://tracing`: one track per CPU with every running segment (pid, tid and
+priority in each slice), one interrupt track per CPU, the twig markers, and per
+explained miss a span over exactly the window the attribution examined, named
+by its cause. Times are microseconds from the first event, converted with the
+trace's own `TRACE_CYCLES_PER_SEC`; a trace without that header has no time
+base, so the file is not written and the command exits 2. For the committed
+QEMU trace of scenario T the export is about 16,000 events (2.3 MB).
 
 ## Verified, and not verified
 
@@ -122,6 +130,7 @@ of what `twig why` reports.
 | Target builds `-Werror` with gcc and clang, and with ASan/UBSan, on linux-sim; `make check` passes, including the marker strings | **verified on host** |
 | QNX branch of the C code (`TraceEvent`, `<sys/trace.h>`, user code range) | **built with `qcc`** (SDP 8.0.6, x86_64) without errors; the markers are in the real trace, so `TWIG_HAVE_KTRACE` was 1 and codes 410–412 are in the user range |
 | Parser and attribution | tested on synthetic fixtures (`host/tests/test_kev.py`) **and on the real QNX trace** of scenario T, which pins the real line format |
+| Trace Event Format export (`--chrome-trace`) | tested on the synthetic fixture and on the committed QNX trace (one miss span per explained miss, same causes as the committed `why.json`); **not yet opened in the Perfetto UI from here** (no browser session on that site), only checked as JSON against the format's required fields |
 | Scenario T on linux-sim | runs; **INCONCLUSIVE** by design |
 | Scenario T on QNX 8.0 (x86_64 VM) | **PASS** after the parser fix (as run: FAIL, no markers recognised); attribution confirmed by an independent count |
 | Scenario T on aarch64le, or on hardware | **not done** |

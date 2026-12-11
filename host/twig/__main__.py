@@ -19,8 +19,10 @@ Results:
   verify EVENTS [--head H]                     check the SHA-256 hash-chained ledger
   gate DIR [--policy F] [--require-platform P] [--sarif|--junit|--json OUT]   CI verdict (docs/CI_GATE.md)
   incident EVENTS [--narrate] [--lang L]       AI SRE: incidents, root cause, actions
-  why TRACE.txt [--events EVENTS] [--names PIDS] [--markdown]
+  why TRACE.txt [--events EVENTS] [--names PIDS] [--markdown] [--chrome-trace OUT.json]
                                                QNX kernel trace (traceprinter text): why a deadline missed
+  sig verify FILE --allowed-signers F [-I ID] [-n NS]
+                                               check an `ssh-keygen -Y sign` signature (FILE.sig), stdlib only
 Fleet memory and operations:
   memory remember EVENTS --device D | recall [KEY] | decision KEY VALUE
          | improve | forget [--id F] [--key K] [--device D] | graph
@@ -517,6 +519,9 @@ def main(argv=None) -> int:
         if c == "why":
             from . import kev
             return kev.main(rest)
+        if c == "sig":
+            from . import sshsig
+            return sshsig.main(rest)
         if c in ("flags", "clients", "status"):
             _out(getattr(_target(a), c)())
         elif c == "abort":

@@ -44,7 +44,9 @@ show QNX timing or QNX kernel behaviour.
 | Reproduce | `cd host && python3 -m twig.evt_study --runs 200 --jobs 8 --no-predictive --miss-budget 1000000000`: `heavy_tail` has 196/200 runs with real misses but only 35/200 rollbacks, all in the warm-up window. With the budget (default 3): 168/400 rollbacks deterministic-only, 206/400 with both layers. |
 | Fix | Sliding miss budget: ≥ `miss_budget` (default 3) misses within the last 64 windows of a non-default configuration rolls back (`mode: "budget"`). Configurable at run time: `twigctl config miss_budget N`. |
 | Test | Scenario **E** (heavy-tail stress) rolls back by the budget layer; study `heavy_tail` row. |
-| Status | **PARTIALLY FIXED**: deterministic coverage now exists, but within 300 windows only 206/400 heavy-tail runs (51.5 %, CI 46.6–56.4 %) are rolled back. The rest keep missing rarely, inside the budget. See STATISTICAL_VALIDATION.md. Target-verified: no. |
+| Fix 2 | A miss-rate test in the deterministic core (`twigd/guard.c`, layer `rate`): a Bernoulli CUSUM on "this window had a miss" against the allowed rate `miss_rate_ppm` (default 1000) vs 10× that, alarm at `rate_h_milli`/1000 (4.5). It sees misses spaced too far apart for any fixed count over 64 windows. |
+| Test 2 | `guard_test.c` golden cases (three misses 100 windows apart trip `rate`, never below 0, reset on a new generation, safe configuration exempt); C/Python cross-check bit for bit on 3,000 windows (`test_guard_c.py`); the committed studies re-run. |
+| Status | **MOSTLY FIXED**: heavy-tail runs rolled back within 300 windows rose from 206/400 (51.5 %) to 311/400 (77.8 %, CI 73.4–81.6 %), and from 168 to 283 with the predictive layer off, with no new rollback of the safe, borderline-safe or dependent variants. The rest is a data limit (about 3.6 windows with a miss per run). The test's false-rollback horizon at the allowed rate is 28,700 windows (STATISTICAL_VALIDATION.md). Simulation only; target-verified: no. |
 
 ### T3 No protection while a new configuration warms up
 
@@ -175,7 +177,9 @@ show QNX timing or QNX kernel behaviour.
 |---|---|
 | Severity | Medium (coverage gap) |
 | Root cause | libtwig times *execution* (`twig_cycle_begin` to `twig_cycle_end`). Interference that delays the *release* of a cycle (preemption before `begin`) is not counted as a miss. Scenario D shows this: strong interference produced only 1–2 misses. |
-| Status | **NOT IMPLEMENTED**. Proposed: record `begin − expected release` per cycle and add it to the window. |
+| Fix | `twig_cycle_begin_at(t, release_ns)` takes the instant the cycle was due (for a `clock_nanosleep(TIMER_ABSTIME)` loop, the time it slept until). `twig_cycle_end()` then judges the cycle with `twig_cycle_verdict()`: a miss if execution > budget **or** response (end − release) > deadline (`twig_app_t.deadline_ns`, default the period; `twig_open()` rejects a deadline outside [budget, period]). Windows carry `timed`, `late`, `rel_max_ns`, `resp_max_ns` (`TWIG_PROTO` 3), twigd logs them and rejects inconsistent counts. Late cycles flow into every guardrail layer as ordinary misses, and their kernel-trace marker spans release to end so `twig why` sees what delayed the start. Release timing is opt-in per application: `ecu_thermal -D us` uses it and scenario D gives it a 4 ms actuator deadline; `sensorfuse` and the other scenarios keep judging execution only, because on a Linux host without real-time scheduling wake-up latency alone reached 8.8 ms in the evidence demo (9 late cycles in 4,354 windows) and tripped a CI guardrail that is not about the code under test. |
+| Test | `unit_test.c` (verdict boundaries); `host/tests/test_release_c.py` (real twigd, a cycle released 9 ms earlier with a 4 ms deadline is a miss while its execution fits the budget); scenario D reports release timing in its evidence text (its verdict criteria are unchanged, so ledgers recorded before protocol 3 judge as before). |
+| Status | **FIXED** on linux-sim. Target-verified: no (no QNX SDP here). |
 
 ### T16 A rollback also resets and latches operator-set knobs
 
@@ -329,6 +333,28 @@ below was a real weakness when the pass began, and each has a regression test. A
 | H19 | A user could open live streams without limit | At most 4 per user; the newest wins | `test_websec.py::test_live_streams_are_capped_per_user_and_the_newest_wins` |
 | H20 | Error pages and redirects lacked the security headers, and `Server` named the Python version | The same headers on every response, `Server: twig` | `…every_response_carries_the_security_headers` |
 | H21 | `GET /api/me` read capabilities one row at a time: 31 queries for a fresh install, each taking the store lock. With 4 clients the signed-in rate fell to about half its one-client rate (720 from 1,429 req/s) | Two reads per listing, resolved in memory in the same scope order; single checks take one read. In alternating runs (host software on a 4-CPU VM, not QNX): 720 → 1,282 req/s at 4 clients, 700 → 1,345 at 16, 16-client p99 48.9 → 28.8 ms | `test_system.py::test_listing_capabilities_reads_the_store_twice_and_agrees_with_each_check`; the runs in `docs/evidence/host/perf/before-after-caps-fix/` |
+
+### H10 Capsule import crashed on a non-object `execution_status`
+
+| | |
+|---|---|
+| Severity | Medium (untrusted input: a shared capsule from anyone) |
+| Where | `host/twig/capsule.py` `validate()` |
+| Root cause | The recipient-only check read `set(c.get("execution_status"))` before the schema check had established its type; a list of lists raised `TypeError` instead of the declared `CapsuleError`. Found by structure-aware fuzzing (`host/tests/test_fuzz.py`). |
+| Fix | Read it as a set only when it is an object; the schema check then reports the bad type. |
+| Test | `test_fuzz.py::test_fuzz_capsule_structure` (seeded; it reaches the crash at round 231 without the fix). |
+| Status | **FIXED** |
+
+### H11 The simulation leaked every timer's pulse description
+
+| | |
+|---|---|
+| Severity | Low (linux-sim only; found by running twigd under LeakSanitizer) |
+| Where | `target/sim/qnxsim.c` `qnxsim_sigev_pulse()` |
+| Root cause | `SIGEV_PULSE_INIT` hung a `malloc`ed description off a `struct sigevent`, a value the caller owns (twigd's is on its stack), so nothing could free it. |
+| Fix | Static ring of descriptions; `timer_create()` copies one at once. |
+| Test | `scripts/msg-fuzz.sh` against the ASan/UBSan build (CI): twigd must exit cleanly. |
+| Status | **FIXED** |
 
 ## First QNX build (qcc, SDP 8.0.6)
 

@@ -43,7 +43,7 @@ def from_evidence(path: str) -> dict:
     start = next((e for e in evs if e["ev"] == "twigd_start"), {})
     plat = start.get("platform") or next((e.get("platform") for e in evs if e.get("platform")), "unknown")
     prov = {"qnx": "qnx-target", "linux-sim": "linux-sim"}.get(plat, "unknown")
-    frames, markers, sets, budget = [], [], [], {}
+    frames, markers, budget = [], [], {}
     for e in evs:
         k = e["ev"]
         if k == "client" and e.get("budget_ns"):

@@ -67,6 +67,14 @@ def nice_ticks(top: float, n: int = 4) -> list[float]:
     return ticks
 
 
+def _release_note(w: dict) -> str:
+    """Release timing (T15), only for windows whose cycles were timed from release."""
+    if not w.get("timed"):
+        return ""
+    return (f" late={w.get('late', 0)}/{w['timed']} worst release latency={w.get('rel_max_ns', 0) / 1e3:.1f} µs"
+            f" worst response={w.get('resp_max_ns', 0) / 1e3:.1f} µs")
+
+
 def latency_chart(events: list[dict], width=1040, height=280) -> str:
     wins = [e for e in events if e.get("ev") == "window"]
     if not wins:
@@ -117,7 +125,7 @@ def latency_chart(events: list[dict], width=1040, height=280) -> str:
         col = {"C": "var(--c)", "T": "var(--t)"}.get(arm, "var(--ink2)")
         out.append(f"<circle cx='{X(x):.1f}' cy='{Y(y):.1f}' r='4' fill='{col}' stroke='var(--surface)' stroke-width='2'>"
                    f"<title>{_e(w['app'])} t={x:.2f}s p99={y:.1f} µs misses={w['misses']}/{w['cycles']} "
-                   f"arm={arm}</title></circle>")
+                   f"arm={arm}{_release_note(w)}</title></circle>")
     out.append(f"<text x='{L}' y='{T-2}' text-anchor='start'>µs</text></svg>")
     return "".join(out)
 

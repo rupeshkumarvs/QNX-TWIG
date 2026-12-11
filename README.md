@@ -20,7 +20,7 @@ ledger lets anyone re-check every step.
 
 | Built with `qcc` | Ran on QNX 8.0 | Scenarios on QNX | Rollback priority | Kernel-trace root cause | Host tests |
 |---|---|---|---|---|---|
-| SDP 8.0.6, **x86_64 and aarch64le**, 0 warnings | x86_64 VM (QEMU/KVM) and aarch64le VM (emulated) | A–K: **11 PASS**, 1 INCONCLUSIVE, 0 FAIL · T: **PASS** | **= the loop's** (pulse priority inheritance: 50 in the demo, 40 in scenario H) | `twigload` prio 60 ran **3.02 ms** of a 4.31 ms missed cycle | 323, CI green |
+| SDP 8.0.6, **x86_64 and aarch64le**, 0 warnings | x86_64 VM (QEMU/KVM) and aarch64le VM (emulated) | A–K: **11 PASS**, 1 INCONCLUSIVE, 0 FAIL · T: **PASS** | **= the loop's** (pulse priority inheritance: 50 in the demo, 40 in scenario H) | `twigload` prio 60 ran **3.02 ms** of a 4.31 ms missed cycle | 354, CI green |
 
 > **Evidence status, read this first.** The target code builds with `qcc`
 > (QNX SDP 8.0.6) for **x86_64 and aarch64le**, 0 warnings each. The demo has
@@ -189,7 +189,7 @@ flowchart TB
 | Component | Language, size | Role |
 |---|---|---|
 | `target/libtwig` | C11 | client library linked into the real-time app: safe points, `ClockCycles()` timing, telemetry ring in shm, `MsgSendPulse()` on window and breach, fail-safe defaults if twigd is lost |
-| `target/twigd` | C11 | the supervisor on the target: `name_attach("twig")`, one `MsgReceive()` loop, admission control, switchback scheduler on a timer pulse, the guardrail, the hash-chained ledger (`sha256.c`), the EVT tail model (`evt.c`) |
+| `target/twigd` | C11 | the supervisor on the target: `name_attach("twig")`, one `MsgReceive()` loop, admission control, switchback scheduler on a timer pulse, the guardrail, the hash-chained ledger (`sha256.c`), the EVT tail model (`evt.c`), the deterministic guardrail core (`guard.c`, pure, cross-checked with its Python twin) |
 | `target/twigctl` | C11 | command-line client on the target; every state change is checked with `ConnectClientInfo()` |
 | `target/demo` | C11 | the workloads: `ecu_thermal`, `sensorfuse`, `twigload` ([below](#the-control-laws-under-test)) |
 | `target/bench/twigbench` | C11 | safe-point overhead, MsgSend round trip, 50 timed rollbacks |
@@ -331,7 +331,11 @@ layers (`target/twigd/twigd.c`).
 but never below 1. It rolls back when any of these happens:
 - `guard` misses in one window (default 3);
 - any miss during warm-up (the first 12 windows of a new configuration);
-- `miss_budget` misses in the last 64 windows (default 3).
+- `miss_budget` misses in the last 64 windows (default 3);
+- windows with a miss more often than `miss_rate_ppm` allows (default 1000,
+  0.1 % of windows): a CUSUM rate test, so sporadic misses that never
+  reach a fixed count are still caught (`rate_h_milli`, default 4500, is its
+  alarm threshold; `docs/STATISTICAL_VALIDATION.md` has its error rates).
 
 This layer is the guarantee. Step 4 of the demo and scenarios C, D, H and T
 are this layer.
@@ -572,7 +576,7 @@ detail: [docs/QNX_TARGET_VERIFICATION.md](docs/QNX_TARGET_VERIFICATION.md).
 | `target-linux-sim` (gcc, clang) | target C builds with `-Werror`; unit and EVT golden-vector tests; again under ASan/UBSan; the committed fuzz corpus replayed through twigd under ASan/UBSan |
 | `fuzz` | libFuzzer on twigd's message dispatcher for a minute, ASan + UBSan, from the committed corpus; a finding fails the job |
 | `guard` | repository guardrails: no HTML sinks in the console, same-origin assets only, a stdlib-only host core, no model weights or secrets, the AGENTS.md budget, a current repo map |
-| `host` | the 323 host tests, with resource warnings as errors; among them the live attack suite (47 attacks on a running server); the Exchange walkthrough; the benchmark script, briefly |
+| `host` | the 354 host tests, with resource warnings as errors; among them the live attack suite (47 attacks on a running server); the Exchange walkthrough; the benchmark script, briefly |
 | `twigbench-linux-sim` | scenarios A–K on linux-sim |
 | `gate` | `twig gate` through the local GitHub Action: a guarded run passes; the **committed QNX evidence** passes `--require-platform qnx`; the linux-sim evidence **fails** it (exit 1) |
 | `exchange-ui` | the console and Exchange in headless Chromium |
@@ -753,7 +757,7 @@ says `platform=qnx`.
 |---|---|
 | **Category** | **Developer Tooling & Host Tools** (primary). Bonus target: **Best Use of QNX-Specific Technologies**. |
 | **What is shown on QNX** | Built with `qcc` (0 warnings) for x86_64 and aarch64le, run on **QNX 8.0 virtual machines**: the unsafe treatment is rejected by the target's guardrail and latched, 50/50 timed rollbacks succeed, every rollback runs at the application's own priority through pulse priority inheritance (50 in the demo, 40 in scenario H), timing comes from `ClockCycles()`, the ledgers verify, scenarios A–K give 11 PASS, 0 FAIL, 1 INCONCLUSIVE, and the kernel trace names the cause of a miss (T). [`docs/evidence/qnx/`](docs/evidence/qnx/) |
-| **What is shown in the simulation** | In the Linux simulation build the full demo runs end to end, the scenarios pass 12/12 on linux-sim, the host has 323 tests, and CI is green. |
+| **What is shown in the simulation** | In the Linux simulation build the full demo runs end to end, the scenarios pass 12/12 on linux-sim, the host has 354 tests, and CI is green. |
 | **What is not shown** | QNX on **hardware**: the timings are a VM's, and the ARM ones are emulated. A real GitHub Gist publish: that transport is tested against a mock only. |
 | **Committed QNX runs** | [`docs/evidence/qnx/`](docs/evidence/qnx/): the packages fetched back from QNX 8.0, their scorecards, scenarios A–K and T |
 | **Committed rehearsal** | [`docs/evidence/sim/demo-linux-sim/`](docs/evidence/sim/demo-linux-sim/), every file, labelled SIMULATION |
@@ -777,7 +781,7 @@ scripts/evidence.sh
 
 This runs the full demo and evidence package, as SIMULATION. For the rest:
 - `make -C target PLATFORM=linux-sim check` runs the C unit tests;
-- `python3 -m pytest -q host/tests` runs the 323 host tests;
+- `python3 -m pytest -q host/tests` runs the 354 host tests;
 - `python3 scripts/attack.py --no-write` attacks a live console 47 ways and
   prints what held (under 10 seconds: 6.5 s on a 4-CPU VM);
 - `make -C target PLATFORM=linux-sim fuzz-replay` replays the fuzz corpus
@@ -814,7 +818,11 @@ demo's steps: [docs/demo-script.md](docs/demo-script.md).
 
 ## TwigBench, `twig why` and `twig gate`: the developer tools
 
-Run from `host/` as `python3 -m twig ...`.
+Run from `host/` as `python3 -m twig ...`, or install the host tools (standard
+library only, Python 3.10+) with `pip install .` from the repository root and
+run `twig ...` anywhere; TwigBench (`twig bench`) still needs a checkout,
+because it builds `target/`. Changes are listed in [CHANGELOG.md](CHANGELOG.md);
+to report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 | Command | What it does |
 |---|---|
@@ -824,10 +832,12 @@ Run from `host/` as `python3 -m twig ...`.
 | `twig bench run T --target root@<ip>` | records a QNX kernel trace around a miss and explains it |
 | `twig bench run all --platform linux-sim` | the same, locally, on the simulation |
 | `twig bench report DIR` / `compare A B` | PASS / FAIL / INCONCLUSIVE per criterion, read only from the target's ledger; a QNX vs simulation diff |
-| `twig why trace.txt --events events.jsonl --names pids.txt` | kernel-trace attribution of every miss, joined to the ledger ([docs/KERNEL_TRACE.md](docs/KERNEL_TRACE.md)) |
+| `twig why trace.txt --events events.jsonl --names pids.txt` | kernel-trace attribution of every miss, joined to the ledger ([docs/KERNEL_TRACE.md](docs/KERNEL_TRACE.md)); `--chrome-trace t.json` exports the timeline for Perfetto |
 | `twig gate DIR --require-platform qnx --sarif gate.sarif` | CI gate: re-verify, read the platform from the ledger, recompute verdicts, apply a policy; exit 0 / 1 / 2, SARIF and JUnit; also a GitHub Action in [`action.yml`](action.yml) ([docs/CI_GATE.md](docs/CI_GATE.md)) |
 | `twig verify events.jsonl --device D` | hash-chain and anchor check |
+| `twig sig verify events.jsonl --allowed-signers F` | checks an `ssh-keygen -Y sign` signature, standard library only; `twig gate` does the same for ledgers (TG013) |
 | `twig_analyze.py events.jsonl --follow` | a live verdict with an always-valid p-value |
+| `twig_analyze.py events.jsonl --markdown --plan-effect 5` | confidence intervals, effect size, the smallest effect the run could detect, and the pairs a 5 % effect needs |
 | `twig report events.jsonl -o report.html` | a self-contained HTML report |
 
 ---
@@ -855,7 +865,9 @@ flowchart LR
 
 Nothing in a capsule is ever executed: nothing starts, changes a flag, clears
 a latch or deploys on its own. A capsule shows that its evidence is
-*consistent*, not who produced it (no signatures yet). Transports: a file,
+*consistent*, not who produced it; a detached `ssh-keygen -Y sign` signature
+checked with `twig sig verify` (namespace `twig-capsule`) can show that, but
+import does not check one yet. Transports: a file,
 always; a GitHub Gist link (tested against a mock of GitHub's API only). A
 voice or typed assistant in English, Hindi and Tamil drives it; anything
 consequential is previewed and runs only after the same person says yes.
@@ -944,7 +956,7 @@ on a phone. Every view, as screenshots: [docs/SCREENSHOTS.md](docs/SCREENSHOTS.m
 | Scenarios A–K | **on QNX 8.0 (VM): 11 PASS, 0 FAIL, 1 INCONCLUSIVE** (E: the heavy tail stayed inside the miss budget; K passed on re-run after the fix). **12/12 PASS on linux-sim** in the committed run |
 | Scenario T (kernel-trace root cause) | **on QNX 8.0 (VM): PASS**, re-judged on the host after a parser fix (FAIL as run); confirmed by an independent count. Not run on aarch64le or hardware. INCONCLUSIVE on linux-sim by design |
 | Guardrail and analyser statistics | validated by Monte-Carlo against ground truth (SIMULATION) |
-| Host tests | 323/323 pass (208 core tests, including 38 for security, 10 for the CI gate, 13 for the kernel-trace parser, 5 for the Cast, 2 for the pages and 1 that keeps these counts true, plus 115 Exchange tests), with resource warnings as errors |
+| Host tests | 354/354 pass (239 core tests, including 38 for security, 10 for the CI gate, 16 for the kernel-trace parser, 5 for the Cast, 2 for the pages and 1 that keeps these counts true, plus 115 Exchange tests), with resource warnings as errors |
 | Console security | **verified on host**: 47 attacks on a live server, 47 DEFENDED, 0 VULNERABLE; the 12 weaknesses the pass found (H9–H20 in ENGINEERING_FINDINGS) fixed, each with a regression test. Not a claim that it cannot be broken |
 | twigd memory safety | **fuzzed on linux-sim** (libFuzzer, ASan + UBSan): 3 bugs found and fixed, then 3 208 276 inputs with 0 crashes. Not fuzzed on QNX |
 | CI gate and GitHub Action | **verified in CI**: committed QNX evidence passes `--require-platform qnx`, linux-sim evidence fails it. Upload of the SARIF to GitHub code scanning not tested |
@@ -962,7 +974,7 @@ Every defect found and fixed is listed with a status label in
 target/            C11, builds with qcc (QNX) or for linux-sim
   include/twig/    public API: twig.h, trace.h (kernel-trace markers)
   libtwig/         client library linked into the real-time app
-  twigd/           supervisor: guardrail, ledger (sha256.c), EVT model (evt.c)
+  twigd/           supervisor: guardrail core (guard.c), ledger (sha256.c), EVT model (evt.c)
   twigctl/         command-line client
   demo/            ecu_thermal, sensorfuse, twigload
   bench/           twigbench
@@ -970,7 +982,7 @@ target/            C11, builds with qcc (QNX) or for linux-sim
   sim/             linux-sim: emulation of QNX message passing (SIMULATION)
 host/twig/         Python: TwigBench, verify, why (kev.py), gate, stats, Exchange, console,
                    Flight Deck replays, workbench tools, voice agent
-host/tests/        the 323 host tests
+host/tests/        the 354 host tests
 scripts/           evidence.sh, judge.sh, demo.sh, ci-gate.sh, gen_readme_charts.py, attack.py, perf.py, …
 docs/evidence/qnx/ every run fetched back from QNX 8.0, as committed evidence
 docs/evidence/sim/ the linux-sim rehearsal, Monte-Carlo studies and the twigd fuzz campaign

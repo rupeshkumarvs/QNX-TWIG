@@ -1,7 +1,7 @@
 """Reusable, versioned skills. Each skill declares its purpose, input and
 output schemas, whether it writes outside the host, whether its output is
 untrusted external data, a timeout, how to reconcile after a crash
-(idempotency), and the evaluation cases that measure it (host/evals/).
+(idempotency), and the evaluation cases that measure it (host/twig/data/evals/).
 
 Skills are the only way agents touch the world, and they run only through
 security.Gateway. Third-party skills load from $TWIG_PLUGINS (a directory of

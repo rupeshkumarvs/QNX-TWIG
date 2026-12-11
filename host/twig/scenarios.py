@@ -194,7 +194,20 @@ def _d_interference(e: Evidence):
     t0 = load[0]["t"] if load else 0
     m = _misses([w for w in e.windows() if w["t"] > t0])
     return (True if m > 0 else None), f"{m} deadline misses under burst interference" + (
-        "" if m else " (interference not reproduced on this platform: no real-time preemption)")
+        "" if m else " (interference not reproduced on this platform: no real-time preemption)") + \
+        _release_timing(e.windows())
+
+
+def _release_timing(ws: list[dict]) -> str:
+    """T15 release timing, as evidence text only: ledgers recorded before
+    twigd protocol 3 have no release timing and must still judge the same."""
+    timed = sum(w.get("timed", 0) for w in ws)
+    if not timed:
+        return "; release timing not recorded (twigd before protocol 3, or untimed cycles)"
+    return (f"; {timed}/{sum(w['cycles'] for w in ws)} cycles timed from release, "
+            f"{sum(w.get('late', 0) for w in ws)} late (ended after release + deadline), "
+            f"worst release latency {max(w.get('rel_max_ns', 0) for w in ws) / 1e3:.0f} us, "
+            f"worst response {max(w.get('resp_max_ns', 0) for w in ws) / 1e3:.0f} us")
 
 
 def _max_misses_in_span(ws, span=64):
@@ -357,10 +370,11 @@ _add(Scenario("C", "Gradual performance degradation",
 _add(Scenario("D", "Burst interference",
               "A higher-priority competing process pinned to the ECU's CPU runs 3 ms bursts every 20 ms "
               "while the feature computes for about half the cycle budget (1 ms, calibrated).",
-              "Bursts that land inside a cycle's compute phase show up as deadline misses; once they exceed "
-              "the miss budget the deterministic layer rolls the optional feature back. (Bursts that only "
-              "delay a cycle's start are release jitter, which twig does not measure.)",
-              '"$B/ecu_thermal" -p $PRIO -c 0 -d 11 > "$O/app.out" 2>&1 & APP=$!\n"$B/twigctl" wait 1000\n'
+              "Every cycle is timed from its release, and the actuator command is due 4 ms after it. "
+              "Bursts that land inside a cycle's compute phase, and bursts that delay its start past the "
+              "deadline (release jitter), show up as deadline misses; once they exceed the miss budget the "
+              "deterministic layer rolls the optional feature back.",
+              '"$B/ecu_thermal" -p $PRIO -c 0 -D 4000 -d 11 > "$O/app.out" 2>&1 & APP=$!\n"$B/twigctl" wait 1000\n'
               'ctl set-horizon set mpc_horizon "$(hp 50)"\nctl set-ctl set ctl mpc\n"$B/twigctl" wait 2000\n'
               '"$B/twigload" -p $LOADPRIO -c 0 -b 3000 -i 20 -j 15 -d 6 > "$O/load.out" 2>&1\nwait $APP\n', 12,
               [("interference reproduced", _d_interference), ("feature protected", _d_protected),
@@ -419,9 +433,11 @@ _add(Scenario("I", "Cycle-boundary correctness",
               "Flip a flag 300 times as fast as twigctl can while the loop runs a compute phase of about 30 % of the budget (calibrated).",
               "twigd publishes new generations in the middle of cycles, yet the application's view of its "
               "flags never changes inside a cycle (only at twig_cycle_begin). The guardrail is not under test "
-              "here: warmup_guard and miss_budget are raised so one isolated deadline miss caused by host "
-              "preemption (common on a shared Linux VM) cannot roll back and confound the result.",
+              "here: warmup_guard and miss_budget are raised, and the miss-rate test is off, so one isolated "
+              "deadline miss caused by host preemption (common on a shared Linux VM) cannot roll back and "
+              "confound the result.",
               'ctl cfg-warm config warmup_guard 5\nctl cfg-budget config miss_budget 1000\n'
+              'ctl cfg-rate config miss_rate_ppm 0\n'
               f'{ECU} -d 8 > "$O/app.out" 2>&1 & APP=$!\n"$B/twigctl" wait 500\n'
               'ctl set-horizon set mpc_horizon "$(hp 30)"\nctl set-ctl set ctl mpc\n"$B/twigctl" wait 1500\n'
               'i=0; while [ $i -lt 150 ]; do "$B/twigctl" set fan_curve eco >/dev/null; '

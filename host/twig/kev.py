@@ -1,6 +1,7 @@
 """Why did the deadline miss? Attribute TWIG deadline misses from a QNX kernel trace.
 
   python3 -m twig why TRACE.txt [--events events.jsonl] [--names pids.txt] [--markdown]
+                                [--chrome-trace timeline.json]
 
 Input is the TEXT that QNX's `traceprinter` prints for a `.kev` file written
 by `tracelogger` (docs/KERNEL_TRACE.md has the commands). libtwig and twigd
@@ -453,7 +454,11 @@ def read_names(path) -> dict:
 
 def analyze(lines, events: list[dict] | None = None, ledger_check: dict | None = None,
             names: dict | None = None) -> dict:
-    tr = parse(lines)
+    return analyze_trace(parse(lines), events, ledger_check, names)
+
+
+def analyze_trace(tr: Trace, events: list[dict] | None = None, ledger_check: dict | None = None,
+                  names: dict | None = None) -> dict:
     names = names or {}
     mks = markers(tr)
     misses = [explain_miss(tr, m, names) for m in mks if m["kind"] == "miss"]
@@ -474,11 +479,24 @@ def analyze(lines, events: list[dict] | None = None, ledger_check: dict | None =
     return res
 
 
-def analyze_path(trace_txt, events_path=None, names_path=None) -> dict:
+def analyze_path(trace_txt, events_path=None, names_path=None, chrome_trace_out=None) -> dict:
+    """Analyse a trace file; with chrome_trace_out also write the timeline
+    there (Trace Event Format) from the same single parse."""
     evs, chk = load_ledger(events_path) if events_path and pathlib.Path(events_path).exists() else (None, None)
     names = read_names(names_path) if names_path else {}
     with open_text(trace_txt) as f:
-        return analyze(f, evs, chk, names)
+        tr = parse(f)
+    res = analyze_trace(tr, evs, chk, names)
+    if chrome_trace_out:
+        try:
+            doc = chrome_trace(tr, res, names)
+        except ValueError as e:                  # fail closed: no time base, no file
+            res["chrome_trace"] = {"written": False, "reason": str(e)}
+            return res
+        with open(chrome_trace_out, "w", encoding="utf-8") as f:
+            json.dump(doc, f, separators=(",", ":"))
+        res["chrome_trace"] = {"written": True, "path": str(chrome_trace_out), "events": len(doc["traceEvents"])}
+    return res
 
 
 def _summary(res: dict) -> str:
@@ -538,15 +556,74 @@ def markdown(res: dict) -> str:
 
 
 # -------------------------------------------------------------------- cli --
+# ------------------------------------------------------- standard export --
+def chrome_trace(tr: Trace, res: dict, names: dict | None = None) -> dict:
+    """The parsed timeline in the Trace Event Format (JSON) that Perfetto
+    (ui.perfetto.dev) and chrome://tracing open, so anyone can check this
+    module's attribution against the raw schedule in a standard viewer.
+
+    One track per CPU with every running segment (thread name, pid/tid and
+    priority in args), one interrupt track per CPU, the twig markers as
+    instants, and per explained miss a span over the window it examined with
+    the attributed cause. Times are microseconds from the trace's first
+    event, converted with TRACE_CYCLES_PER_SEC; nothing is inferred that the
+    trace did not contain. Without TRACE_CYCLES_PER_SEC there is no time base,
+    so the export is refused (ValueError) rather than guessed."""
+    if not tr.cps or tr.first_t is None:
+        raise ValueError("no TRACE_CYCLES_PER_SEC header or no events: no time base to export")
+    names = names or {}
+    t0, cps = tr.first_t, tr.cps
+
+    def us(t):
+        return round((t - t0) * 1e6 / cps, 3)
+
+    ev = [{"name": "process_name", "ph": "M", "pid": 1, "tid": 0, "args": {"name": "CPUs (QNX kernel trace)"}},
+          {"name": "process_name", "ph": "M", "pid": 2, "tid": 0, "args": {"name": "twig"}},
+          {"name": "thread_name", "ph": "M", "pid": 2, "tid": 1, "args": {"name": "deadline misses (explained)"}},
+          {"name": "thread_name", "ph": "M", "pid": 2, "tid": 2, "args": {"name": "twig markers"}}]
+    for cpu in sorted(set(tr.segments) | set(tr.interrupts)):
+        ev.append({"name": "thread_name", "ph": "M", "pid": 1, "tid": 2 * cpu + 1, "args": {"name": f"CPU {cpu}"}})
+        ev.append({"name": "thread_name", "ph": "M", "pid": 1, "tid": 2 * cpu + 2,
+                   "args": {"name": f"CPU {cpu} interrupts"}})
+    for cpu, segs in sorted(tr.segments.items()):
+        for a, b, pid, tid, prio in segs:
+            w = _who(tr, pid, tid, prio, names)
+            ev.append({"name": _label(w), "ph": "X", "pid": 1, "tid": 2 * cpu + 1, "ts": us(a),
+                       "dur": max(0.0, round(us(b) - us(a), 3)), "args": {"pid": pid, "tid": tid, "prio": prio}})
+    for cpu, ints in sorted(tr.interrupts.items()):
+        for a, b in ints:
+            ev.append({"name": "interrupt", "ph": "X", "pid": 1, "tid": 2 * cpu + 2, "ts": us(a),
+                       "dur": max(0.0, round(us(b) - us(a), 3))})
+    for m in markers(tr):
+        ev.append({"name": f"twig {m['kind']}", "ph": "i", "s": "g", "pid": 2, "tid": 2, "ts": us(m["t"]),
+                   "args": {k: v for k, v in m.items() if k not in ("t", "code")}})
+    for mk, r in zip([m for m in markers(tr) if m["kind"] == "miss"], res.get("misses") or [], strict=True):
+        dur_us = (r.get("dur_ns") or 0) / 1e3
+        ev.append({"name": f"miss: {(r.get('cause') or {}).get('kind', 'undetermined')}", "ph": "X", "pid": 2,
+                   "tid": 1, "ts": round(us(mk["t"]) - dur_us, 3), "dur": round(dur_us, 3),
+                   "args": {"cause": (r.get("cause") or {}).get("text"), "app": r.get("app"), "win": r.get("win"),
+                            "cpu": r.get("cpu"), "budget_ns": r.get("budget_ns"), "dur_ns": r.get("dur_ns")}})
+    meta = {"source": "QNX kernel trace (traceprinter text), parsed by twig.kev", "cycles_per_sec": cps,
+            "sysname": tr.header.get("TRACE_SYSNAME"), "release": tr.header.get("TRACE_SYS_RELEASE"),
+            "events_parsed": tr.events, "lines_ignored": tr.ignored}
+    return {"traceEvents": ev, "displayTimeUnit": "ns", "metadata": meta}
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="twig why", description=__doc__.split("\n\n")[0])
     ap.add_argument("trace", help="traceprinter text output (e.g. trace.txt)")
     ap.add_argument("--events", help="twigd ledger (events.jsonl) to tie markers to ledger lines")
     ap.add_argument("--names", help="'PID NAME' lines (e.g. pids.txt from scenario T)")
     ap.add_argument("--markdown", action="store_true")
+    ap.add_argument("--chrome-trace", metavar="OUT.json",
+                    help="also write the timeline as Trace Event Format JSON (open in ui.perfetto.dev)")
     o = ap.parse_args(argv)
-    res = analyze_path(o.trace, o.events, o.names)
+    res = analyze_path(o.trace, o.events, o.names, o.chrome_trace)
     print(markdown(res) if o.markdown else json.dumps(res, indent=2))
+    ct = res.get("chrome_trace")
+    if ct and not ct["written"]:
+        print(f"twig why: timeline not written: {ct['reason']}", file=sys.stderr)
+        return 2
     return 0 if res["misses"] or res["trace"]["events"] else 1
 
 

@@ -289,6 +289,60 @@ def test_cli_why(tmp_path, capsys):
     assert "pid 4200 (twigload)" in capsys.readouterr().out
 
 
+def test_chrome_trace_export_shows_the_same_schedule_the_attribution_used(tmp_path):
+    """The Trace Event Format timeline (ui.perfetto.dev, chrome://tracing)
+    carries every running segment and the miss window the analysis examined,
+    so its verdict can be checked by eye in a standard viewer."""
+    tr = kev.parse(preemption_trace())
+    res = kev.analyze_trace(tr)
+    doc = json.loads(json.dumps(kev.chrome_trace(tr, res)))         # plain JSON, round-trips
+    ev = doc["traceEvents"]
+    assert doc["displayTimeUnit"] == "ns" and doc["metadata"]["sysname"] == "synthetic-fixture"
+    assert all(e["ph"] in ("M", "X", "i") and {"name", "pid", "tid"} <= set(e) for e in ev)
+    assert all(e["ts"] >= 0 and e["dur"] >= 0 for e in ev if e["ph"] == "X")
+    assert sum(1 for e in ev if e["ph"] == "X" and e["pid"] == 1 and e["tid"] in (1, 3)) == \
+        sum(len(v) for v in tr.segments.values())                    # one span per running segment
+    (miss,) = [e for e in ev if e["pid"] == 2 and e["ph"] == "X"]
+    # the cycle ended at 5.5 ms after 4.5 ms; the first event is at 100 ns
+    assert miss["name"] == "miss: preemption" and miss["ts"] == round(1000.0 - 0.1, 3) and miss["dur"] == 4500.0
+    assert miss["args"]["cause"] == res["misses"][0]["cause"]["text"]
+    load = [e for e in ev if e["ph"] == "X" and e["pid"] == 1 and e.get("args", {}).get("pid") == LOAD]
+    inside = sum(max(0.0, min(e["ts"] + e["dur"], miss["ts"] + miss["dur"]) - max(e["ts"], miss["ts"])) for e in load)
+    assert round(inside * 1e3) == res["misses"][0]["others"][0]["ran_ns"] == 3_100_000   # same 3.1 ms the viewer shows
+    assert [e["name"] for e in ev if e["ph"] == "i"] == ["twig miss"]
+    assert any(e["ph"] == "X" and e["name"] == "interrupt" and e["dur"] == 0.5 for e in ev)
+
+
+def test_chrome_trace_cli_writes_the_file_and_refuses_without_a_time_base(tmp_path, capsys):
+    (tmp_path / "trace.txt").write_text("\n".join(preemption_trace()) + "\n")
+    out = tmp_path / "timeline.json"
+    assert kev.main([str(tmp_path / "trace.txt"), "--chrome-trace", str(out)]) == 0
+    res = json.loads(capsys.readouterr().out)
+    assert res["chrome_trace"]["written"] and json.loads(out.read_text())["traceEvents"]
+    no_cps = [l for l in preemption_trace() if "TRACE_CYCLES_PER_SEC" not in l]
+    (tmp_path / "nocps.txt").write_text("\n".join(no_cps) + "\n")
+    out2 = tmp_path / "none.json"
+    assert kev.main([str(tmp_path / "nocps.txt"), "--chrome-trace", str(out2)]) == 2
+    assert "no time base" in capsys.readouterr().err and not out2.exists()
+
+
+QEMU_T = ROOT / "docs/evidence/qnx/twigbench-qnx-x86_64-qemu-T/T"
+
+
+@pytest.mark.skipif(not (QEMU_T / "trace.txt.gz").exists(), reason="committed QEMU trace not present")
+def test_chrome_trace_of_the_committed_qnx_qemu_trace_matches_its_committed_analysis(tmp_path):
+    """Provenance qnx-qemu (QEMU is not hardware): the export of the committed
+    trace has one miss span per explained miss, with the committed causes."""
+    out = tmp_path / "t.json"
+    res = kev.analyze_path(QEMU_T / "trace.txt.gz", QEMU_T / "events.jsonl", QEMU_T / "pids.txt", out)
+    committed = json.loads((QEMU_T / "why.json").read_text())
+    doc = json.loads(out.read_text())
+    assert doc["metadata"]["sysname"] == "QNX" and res["chrome_trace"]["events"] == len(doc["traceEvents"])
+    spans = [e for e in doc["traceEvents"] if e["pid"] == 2 and e["ph"] == "X"]
+    assert [s["args"]["cause"] for s in spans] == [m["cause"]["text"] for m in committed["misses"]]
+    assert all(e["dur"] >= 0 for e in doc["traceEvents"] if e["ph"] == "X")
+
+
 def _t_evidence(platform, trace=None, files=None):
     _, evs = _ledger()
     evs[1]["platform"] = platform
