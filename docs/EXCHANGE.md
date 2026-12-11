@@ -46,7 +46,7 @@ questions,** and the UI and CLI answer each one separately:
 | Do the numbers follow from those events? | re-derivation |
 | Where did it run? | the ledger (QNX, linux-sim or test double) |
 | Who published it? | only the transport's attestation (GitHub reports the gist owner's *account*). The pseudonym is self-chosen. |
-| Is the measurement authentic? | **not provable from a capsule**. There are no signatures: the Python standard library has no Ed25519, and the project adds no dependencies. |
+| Is the measurement authentic? | **not provable from a capsule alone**. A publisher can sign the capsule file with `ssh-keygen -Y sign -n twig-capsule`, and a recipient can check it with `python3 -m twig sig verify capsule.json -n twig-capsule --allowed-signers F` (Ed25519 verified with the standard library, `host/twig/sshsig.py`); import itself does not check signatures yet. |
 | Does it hold here? | only a local reproduction |
 
 ## Trust lifecycle (on the recipient's installation)
@@ -320,8 +320,9 @@ if any forgery is accepted. CI runs it on every push.
 
 ## What is not done
 
-- No signatures. Authenticity rests on the transport's account attestation
-  and on local reproduction.
+- Import does not check signatures. Authenticity rests on the transport's
+  account attestation, on local reproduction, and on a detached signature the
+  recipient checks by hand with `twig sig verify`.
 - The Gist path has not been exercised against the real GitHub API.
 - No capsule from a QNX target exists yet. A QNX evidence package does
   (`docs/evidence/qnx/`, QNX 8.0 in a virtual machine), but no capsule has

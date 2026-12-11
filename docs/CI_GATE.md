@@ -84,7 +84,8 @@ Defaults:
   },
   "rollbacks": {"max_count": null, "max_latency_us": null, "ignore_apps": ["twigbench"],
                 "require_benchmark_ok": true},
-  "scenarios": {"inconclusive": "warn", "required": []}
+  "scenarios": {"inconclusive": "warn", "required": []},
+  "signature": {"require": false, "allowed_signers": null, "identity": null, "namespace": "twig-ledger"}
 }
 ```
 
@@ -101,6 +102,22 @@ Defaults:
 | `rollbacks.require_benchmark_ok` | `twigbench.json`'s rollback benchmark must have `ok == trials` and `failed == 0` (exit 1 otherwise; a warning when `false`). |
 | `scenarios.inconclusive` | `warn`, `fail` or `pass`: what an INCONCLUSIVE scenario does. A FAIL always fails the gate. |
 | `scenarios.required` | Scenario ids that must be in the TwigBench results. |
+| `signature.allowed_signers` | Trusted keys, in the `allowed_signers` format of `ssh-keygen(1)` (the file git uses for SSH-signed commits); a relative path is relative to the policy file. When set, each ledger's detached signature `events.jsonl.sig` is checked (TG013). |
+| `signature.require` | `true`: an unsigned ledger fails the gate (exit 1). Needs `allowed_signers`. |
+| `signature.identity` | Principal that must have signed (wildcards as in allowed_signers); `null` accepts any principal the file lists for the key. |
+| `signature.namespace` | The `-n` namespace of the signature, default `twig-ledger`, so a signature made for another purpose (a git commit, say) is not accepted. |
+
+Signing uses the stock tool, so private keys never pass through TWIG:
+
+```bash
+ssh-keygen -Y sign -f ~/.ssh/id_ed25519 -n twig-ledger evidence/events.jsonl   # writes events.jsonl.sig
+python3 -m twig sig verify evidence/events.jsonl --allowed-signers allowed_signers -I lab@example.org
+```
+
+The check is TWIG's own (`host/twig/sshsig.py`, standard library: RFC 8032
+Ed25519 and the SSHSIG format), so CI needs no ssh-keygen to verify. It
+handles `ssh-ed25519` keys; an RSA, ECDSA or security-key signature is
+reported as not checked (an error when `require` is true), never as valid.
 
 Verdicts (from `host/twig_analyze.py`): `SHIP_TREATMENT`, `KEEP_CONTROL`,
 `BETTER_BUT_LATENCY_UNPROVEN`, `INCONCLUSIVE`, `INSUFFICIENT_DATA`,
@@ -156,6 +173,7 @@ root in GitHub Actions, and `file://` URIs otherwise.
 | TG010 | RollbackBenchmark | `twigbench.json`: every timed on-target rollback trial succeeded | 1 (warning if not required) |
 | TG011 | ScenarioVerdict | TwigBench scenario verdicts, recomputed with each scenario's own criteria (`bench.collect`, `bench.judge`) | FAIL: 1; INCONCLUSIVE: `scenarios.inconclusive` |
 | TG012 | SimulationShippable | a `SHIP_TREATMENT` measured on linux-sim | warning |
+| TG013 | LedgerSignature | `events.jsonl.sig` verifies over the ledger's bytes, in the policy's namespace, with a key `allowed_signers` lists for `identity` | does not verify: 2; unknown signer or unsigned with `require`: 1; signed but no trust file: warning |
 
 JUnit XML has one test case per finding, passes included. A policy violation
 is a `<failure>`, invalid evidence is an `<error>`, and a warning is a passing
@@ -224,7 +242,7 @@ not uploaded to code scanning there.
 
 | Verified by recomputation | Not verified |
 |---|---|
-| every ledger line is bound to the next by SHA-256, and `seq` counts without gaps | **who produced the evidence.** A chain proves consistency, not authenticity. Someone who rewrites a whole ledger, recomputes every hash and edits `final_status.json` to match is not detected. That needs signatures, which TWIG does not have yet |
+| every ledger line is bound to the next by SHA-256, and `seq` counts without gaps | **who produced the evidence, unless it is signed.** A chain proves consistency, not authenticity: someone who rewrites a whole ledger, recomputes every hash and edits `final_status.json` to match is detected only by TG013, with a signature and a policy that names the trusted keys. The signature is made after the run, by whoever holds the key; it does not prove the key never left the lab |
 | the head twigd reported is in the ledger (a truncated or replaced log is caught when an anchor exists) | that the anchor came from the target: it is a file in the same directory |
 | the platform is the one twigd compiled into its ledger lines; every label that contradicts it is refused | that a `qnx` ledger ran on hardware rather than a virtual machine: the committed QNX runs are VMs, and the ledger does not say which |
 | experiment verdicts, p-values and latency non-inferiority, by `twig_analyze` from the block events | anything the ledger does not record: application correctness, or behaviour outside the experiment windows |

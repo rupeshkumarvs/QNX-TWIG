@@ -118,7 +118,8 @@ host can bypass them.
 | `share.py` | Transports: file, and GitHub Gist over stdlib `urllib` (allowlisted hosts, explicit visibility, read-back verification, `TWIG_GITHUB_TOKEN` only). |
 | `assistant.py` | Deterministic EN/HI/TA dialogue manager for Exchange: read-only intents answer, consequential ones become person-bound, single-use, expiring pending actions. |
 | `gate.py` | CI gate (`twig gate`): re-verifies ledgers and anchors, reads the platform from the ledger, recomputes experiment and scenario verdicts with `twig_analyze` and TwigBench's criteria, applies a JSON policy; exit 0/1/2, SARIF 2.1.0, JUnit, JSON (docs/CI_GATE.md). |
-| `kev.py` | `twig why`: parses traceprinter text of a QNX kernel trace, rebuilds each CPU's run timeline, and attributes every missed cycle (marked by libtwig with a user string event) to the threads that ran instead of the loop; ties twigd's rollback markers to their ledger lines by seq and hash (docs/KERNEL_TRACE.md). Checked on synthetic traces and one real QNX 8.0 trace (scenario T). |
+| `sshsig.py` | `twig sig verify` and gate rule TG013: verifies `ssh-keygen -Y sign` signatures (SSHSIG v1, Ed25519 per RFC 8032) against an allowed_signers file, standard library only; signing stays in ssh-keygen. |
+| `kev.py` | `twig why`: parses traceprinter text of a QNX kernel trace, rebuilds each CPU's run timeline, and attributes every missed cycle (marked by libtwig with a user string event) to the threads that ran instead of the loop; ties twigd's rollback markers to their ledger lines by seq and hash (docs/KERNEL_TRACE.md). Checked on synthetic traces and one real QNX 8.0 trace (scenario T); `--chrome-trace` exports the timeline as Trace Event Format JSON for Perfetto. |
 | `ledger.py` | The one hash-chain rule, shared by twigd's ledger checks, the journal and `AuditLog` files; `verify`, `contains`. |
 
 ## Supporting capabilities
@@ -178,7 +179,7 @@ approval gate is untouched. High contrast is a token override on
 share runs · 11 gated, reversible rollouts · 12 collaboration conflicts, scopes,
 four-eyes · 13 traces and journal · 14 retries, dead letters, visible failures ·
 15 the earlier host tests still pass. Since then: `test_hardening.py`, `test_bench.py`,
-`test_evt_c.py`, `test_exchange.py`, `test_cast.py`, `test_pages.py`, `test_gate.py`, `test_kev.py`, `test_docs.py` (307 tests in total, TEST_MATRIX.md).
+`test_evt_c.py`, `test_exchange.py`, `test_cast.py`, `test_pages.py`, `test_gate.py`, `test_sshsig.py`, `test_kev.py`, `test_docs.py` (313 tests in total, TEST_MATRIX.md).
 
 ## Known duplication (not consolidated)
 
