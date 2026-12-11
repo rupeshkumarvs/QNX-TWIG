@@ -41,8 +41,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
-      - run: make -C target PLATFORM=linux-sim -j"$(nproc)"
-      # includes the C/Python EVT cross-check and TwigBench scenario A on linux-sim
+      - run: make -C target PLATFORM=linux-sim -j"$(nproc)" all build/linux-sim/release_test
+      # includes the C/Python EVT cross-check, the T15 release-timing test and TwigBench scenario A on linux-sim
       # ResourceWarning is an error: no leaked files, SQLite connections or sockets
       - run: pip install pytest && python -m pytest -q -W error::ResourceWarning -W error::pytest.PytestUnraisableExceptionWarning host/tests
       # the README's TWIG Exchange walkthrough, exactly as judges run it
