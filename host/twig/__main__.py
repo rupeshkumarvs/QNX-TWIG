@@ -19,7 +19,7 @@ Results:
   verify EVENTS [--head H]                     check the SHA-256 hash-chained ledger
   gate DIR [--policy F] [--require-platform P] [--sarif|--junit|--json OUT]   CI verdict (docs/CI_GATE.md)
   incident EVENTS [--narrate] [--lang L]       AI SRE: incidents, root cause, actions
-  why TRACE.txt [--events EVENTS] [--names PIDS] [--markdown]
+  why TRACE.txt [--events EVENTS] [--names PIDS] [--markdown] [--chrome-trace OUT.json]
                                                QNX kernel trace (traceprinter text): why a deadline missed
 Fleet memory and operations:
   memory remember EVENTS --device D | recall [KEY] | decision KEY VALUE
