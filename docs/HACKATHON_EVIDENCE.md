@@ -57,11 +57,11 @@ cd host && python3 -m twig bench run all --platform linux-sim
 | Claim | Evidence | Where |
 |---|---|---|
 | The three-minute demo works end to end: an A/B verdict, an unsafe treatment rolled back by the target and latched, a verified ledger | `ab-kalman` SHIP_TREATMENT (Δ −50.0 %, p = 0.0043); `guard-pf` REJECT_TREATMENT_GUARDRAIL, 2.4 ms from the first miss to the safe variant; latched re-run refused; ledger `ok`, anchored | `docs/evidence/sim/demo-linux-sim/` (commit 26c133f, 0 modified files) |
-| A new feature is enabled only at a cycle boundary; an application never sees a mid-cycle change | scenarios B and I: during 300 flag flips, 11 publications landed mid-cycle and the application's view still changed only at safe points (`view_changed_mid_cycle = 0`, 46 safe-point changes) | `docs/evidence/sim/twigbench-linux-sim/{B,I}/` |
+| A new feature is enabled only at a cycle boundary; an application never sees a mid-cycle change | scenarios B and I: during 307 flag flips, 11 publications landed mid-cycle and the application's view still changed only at safe points (`view_changed_mid_cycle = 0`, 46 safe-point changes) | `docs/evidence/sim/twigbench-linux-sim/{B,I}/` |
 | The target rolls back a degrading feature with no host in the loop | scenarios C, D and H: rollback, latch, experiment aborted, no host command before the rollback | `.../{C,D,H}/events.jsonl` |
 | The predictive layer stands down when its model is invalid | scenario E: `model: heavy_tail`, 0 predictive rollbacks, protected by the budget layer | `.../E/` |
 | The guardrail's trip rules work against ground truth | 400-run studies with Wilson CIs: 0/400 safe rollbacks, 391/400 risky detected (329 before any miss); the limits are stated | STATISTICAL_VALIDATION.md, `docs/evidence/sim/guardrail_study_*.json` |
-| The analyser's p-values are calibrated and never 0 | A/A rejection ≤ 5 % in the realistic cases; floor 1e-300 | `docs/evidence/sim/analyser_calibration.json` |
+| The analyser's p-values are calibrated and never 0 | A/A rejection ≤ 5 % in the realistic cases; floor 1e-307 | `docs/evidence/sim/analyser_calibration.json` |
 | Fail-safe on supervisor loss | scenarios F and F2: defaults restored, the loop keeps its 600 cycles | `.../{F,F2}/app.out` |
 | IPC abuse is bounded | scenario G: pulse flood counted, not logged per pulse; twigd stays responsive | `.../G/` |
 | Only authorised users can change state | scenario K: another uid gets EPERM and is logged; status stays open | `.../K/` |
@@ -108,7 +108,7 @@ simulation.
 | Demo and evidence package (`scripts/evidence.sh`) | **verified on QNX 8.0 virtual machines**, x86_64 (QEMU/KVM) and aarch64le (emulated ARM) (`docs/evidence/qnx/`), not on hardware; also on linux-sim |
 | Scenarios A–K | **QNX 8.0 (VM): 11 PASS, 0 FAIL, 1 INCONCLUSIVE** (K after a re-run); 12/12 PASS on linux-sim |
 | Scenario T, kernel-trace root cause | **QNX 8.0 (VM): PASS** after a parser fix (FAIL as run); names the interfering thread and its time from the real QNX kernel trace |
-| Host tests | 300/300 pass |
+| Host tests | 307/307 pass |
 | One-command scorecard (`scripts/judge.sh`, Docker image) | on QNX 8.0 (VM), x86_64 and emulated aarch64le alike: 15 PASS, 0 FAIL, 0 BLOCKED, browser row skipped; on linux-sim: 15 PASS, 1 BLOCKED (QNX); in Docker the browser row is SKIPPED |
 | TWIG Exchange (capsules, trust lifecycle, assistant) | verified on host; Gist transport mock-tested only |
 | CI | GitHub Actions: build matrix, sanitizers, pytest, non-gating TwigBench |

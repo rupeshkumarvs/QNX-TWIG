@@ -19,10 +19,10 @@ emulation of QNX IPC (`target/sim/`). It is never QNX evidence.
 | Demo, **on QNX** | the same, over ssh | QNX 8.0 virtual machines: x86_64 (QEMU/KVM) and aarch64le (QEMU, emulated ARM) | `TARGET=root@<ip> scripts/evidence.sh` | **pass** on both (`docs/evidence/qnx/`): guardrail rejection and latch, `handler_prio` 50, ledger verified; not run on hardware |
 | Scenario A in the test suite | full pipeline smoke test (build output → run → judge) | linux-sim | `pytest host/tests/test_bench.py` | pass |
 | Scenario definitions | every script parses (`sh -n`); judge verdict logic; anchor and tamper detection on synthetic ledgers | Linux | `pytest host/tests/test_bench.py` | pass |
-| Guardrail decision rules | Monte-Carlo with ground truth: 7 scenarios × 400 runs × 300 windows; k = 1, k = 2, deterministic only | Linux | `python3 -m twig.evt_study ...` (STATISTICAL_VALIDATION.md) | reproduced byte-identical |
+| Guardrail decision rules | Monte-Carlo with ground truth: 7 scenarios × 400 runs × 307 windows; k = 1, k = 2, deterministic only | Linux | `python3 -m twig.evt_study ...` (STATISTICAL_VALIDATION.md) | reproduced byte-identical |
 | Guardrail study regression | smaller study (40 runs) with asserted bounds | Linux | `pytest host/tests/test_host.py -k evt_study` | pass |
 | Analyser calibration | A/A false-positive rate and power for t-test and mSPRT, 4000 reps per cell | Linux | `python3 -m twig.calibration` | reproduced byte-identical |
-| Analyser | statistics, verdicts, p-value floor and formatting, report | Linux | `pytest host/tests/test_analyze.py host/tests/test_host.py` | pass |
+| Analyser | statistics, verdicts, p-value floor and formatting, report; t quantiles against scipy, sample sizes against standard power tables, exact noncentral-t power against simulation (also at 5 pairs), 95 % interval coverage, `--plan-effect` | Linux | `pytest host/tests/test_analyze.py host/tests/test_host.py` | pass |
 | Host security | key file, stream tickets, URL tokens refused, persistent rate limit, timeouts and cancellation, ID-bound abort, leases, per-run concurrency, ledger anchors | Linux | `pytest host/tests/test_hardening.py` | pass (9) |
 | Host system | the workflow acceptance criteria (approvals, crash resume, dead letters, injection flags, KG, journal, HTTP auth, MCP) | Linux, simulated targets (`host/twig/sim.py`) | `pytest host/tests/test_system.py` | pass (22) |
 | Fleet operations | memory, incident, debt, rollout, MCP standalone | Linux, simulated targets | `pytest host/tests/test_ops.py` | pass (12) |
@@ -50,7 +50,7 @@ emulation of QNX IPC (`target/sim/`). It is never QNX evidence.
 | Documented test counts (`test_docs.py`) | every test count in README, TEST_MATRIX, ARCHITECTURE, HACKATHON_EVIDENCE and EXCHANGE equals what the suite collects; skips on a partial run | Linux | `pytest host/tests` | pass (1) |
 | Older run views in a browser | layout, EventSource reconnect with tickets | browser | manual | `node --check` only; not browser-tested |
 
-Totals: 300 pytest tests (`python3 -m pytest -q host/tests`), 6 C test
+Totals: 307 pytest tests (`python3 -m pytest -q host/tests`), 6 C test
 programs (`evt_test`, `unit_test`, `guard_test`; `release_test` and the hostile client `msg_fuzz`, which run against a live twigd) and 12 scenarios.
 
 ## What a pass does not prove

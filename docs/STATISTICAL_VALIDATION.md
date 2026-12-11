@@ -181,6 +181,35 @@ adjacent control and treatment blocks (switchback). It reports a paired
 t-test and an always-valid mSPRT p-value. A p-value is never reported as 0:
 it is floored at 1e-300 and displayed as `< 1e-300`.
 
+Beside the tests it reports estimates (`effect` in the JSON, a second table
+in `--markdown`); they never change a verdict:
+
+- the (1 − α) t interval of the mean pair difference, also in % of the
+  control mean, and the standardised effect d_z = mean / sd of the differences;
+- `mde_80`: the smallest true difference this many pairs detect with 80 %
+  power. An INCONCLUSIVE run with a large `mde_80` was underpowered, not a
+  sign that the treatment does nothing;
+- the interval of the treatment/control p99 ratio (geometric mean of
+  per-pair ratios), which shows how much the latency non-inferiority test
+  had to work with;
+- with `--plan-effect PCT [--power 0.8]`: the pairs (two blocks each) needed
+  to detect a PCT % change, using this run's spread as the pilot estimate.
+
+Power is computed from the noncentral t distribution (numerical integration
+over the chi distribution, standard library only), not from the
+shifted-central-t shortcut, which at 5 pairs gives 0.095 where simulation
+gives 0.13. Checks (`host/tests/test_analyze.py`): t quantiles match scipy to
+1e-7; pairs needed match the standard tables (d = 0.5 → 34, d = 1 → 10,
+d = 0.2 at 90 % → 265); power matches 20,000 simulated experiments at 5 pairs
+within 0.008 and the power row below at 50 pairs; the 95 % interval covers
+the true difference in 95 % of 3,000 simulated runs (±1.2 %).
+
+On the committed evidence (`python3 host/twig_analyze.py EVENTS --markdown
+--plan-effect 5`), `ab-kalman` cuts the metric by 30–100 % (95 % CI) on every
+platform, but its p99 ratio interval on the x86_64 QEMU VM is 0.26–7.7,
+which is why that run is BETTER_BUT_LATENCY_UNPROVEN; ten pairs can only
+detect changes of about ±40–70 %, and a ±5 % effect would need 549–1511 pairs.
+
 Monte-Carlo calibration, 4000 replications per cell, α = 0.05:
 
 `cd host && python3 -m twig.calibration > ../docs/evidence/sim/analyser_calibration.json`
