@@ -97,12 +97,17 @@ $(OUT)/unit_test: tests/unit_test.c include/twig/trace.h twigd/evt.c twigd/sha25
 $(OUT)/guard_test: tests/guard_test.c twigd/guard.c twigd/guard.h | $(OUT)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -Itwigd -o $@ tests/guard_test.c twigd/guard.c -lm
 
+# A hostile client for twigd (seeded random messages); run by host/tests/test_fuzz.py
+# and, against the ASan/UBSan build, by CI.
+$(OUT)/msg_fuzz: tests/msg_fuzz.c $(OUT)/libtwig.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(OUT)/libtwig.a $(LDLIBS)
+
 # End-to-end release timing (T15) against a running twigd: host/tests/test_release_c.py.
 $(OUT)/release_test: tests/release_test.c $(OUT)/libtwig.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(OUT)/libtwig.a $(LDLIBS)
 
 ifeq ($(PLATFORM),linux-sim)
-check: $(OUT)/evt_test $(OUT)/unit_test $(OUT)/release_test $(OUT)/guard_test
+check: $(OUT)/evt_test $(OUT)/unit_test $(OUT)/release_test $(OUT)/guard_test $(OUT)/msg_fuzz
 	$(OUT)/guard_test > $(OUT)/guard_vectors.jsonl && tail -n 1 $(OUT)/guard_vectors.jsonl
 	$(OUT)/evt_test
 	$(OUT)/unit_test

@@ -690,7 +690,8 @@ def validate(c: dict) -> dict:
         raise CapsuleError("schema_version must be a positive integer")
     if v > VERSION:
         raise CapsuleError(f"capsule format v{v} is newer than this TWIG supports (v{VERSION}): upgrade TWIG to read it")
-    bad = sorted(RECIPIENT_ONLY & set(c) | RECIPIENT_ONLY & set(c.get("execution_status") or {}))
+    st = c.get("execution_status")       # read before the schema check: its type is not known yet
+    bad = sorted(RECIPIENT_ONLY & set(c) | (RECIPIENT_ONLY & set(st) if isinstance(st, dict) else set()))
     if bad:
         raise CapsuleError(f"a capsule cannot carry trust decisions ({', '.join(bad)}): each recipient decides those")
     errs = schema.errors(c, CAPSULE_SCHEMA)

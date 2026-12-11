@@ -275,6 +275,28 @@ The server binds 127.0.0.1 by default and has no TLS. Remote use needs a TLS-ter
 
 Status: **NOT IMPLEMENTED** (documented in SECURITY_MODEL.md).
 
+### H10 Capsule import crashed on a non-object `execution_status`
+
+| | |
+|---|---|
+| Severity | Medium (untrusted input: a shared capsule from anyone) |
+| Where | `host/twig/capsule.py` `validate()` |
+| Root cause | The recipient-only check read `set(c.get("execution_status"))` before the schema check had established its type; a list of lists raised `TypeError` instead of the declared `CapsuleError`. Found by structure-aware fuzzing (`host/tests/test_fuzz.py`). |
+| Fix | Read it as a set only when it is an object; the schema check then reports the bad type. |
+| Test | `test_fuzz.py::test_fuzz_capsule_structure` (seeded; it reaches the crash at round 231 without the fix). |
+| Status | **FIXED** |
+
+### H11 The simulation leaked every timer's pulse description
+
+| | |
+|---|---|
+| Severity | Low (linux-sim only; found by running twigd under LeakSanitizer) |
+| Where | `target/sim/qnxsim.c` `qnxsim_sigev_pulse()` |
+| Root cause | `SIGEV_PULSE_INIT` hung a `malloc`ed description off a `struct sigevent`, a value the caller owns (twigd's is on its stack), so nothing could free it. |
+| Fix | Static ring of descriptions; `timer_create()` copies one at once. |
+| Test | `scripts/msg-fuzz.sh` against the ASan/UBSan build (CI): twigd must exit cleanly. |
+| Status | **FIXED** |
+
 ## First QNX build (qcc, SDP 8.0.6)
 
 Found by the first `qcc` build and run, on QNX 8.0 in a QEMU/KVM virtual
