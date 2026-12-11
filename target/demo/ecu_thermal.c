@@ -31,8 +31,13 @@
  * scenarios use it so that "overruns the budget" means the same thing on a
  * fast CI runner, a slow VM or a QNX board (absolute horizons do not).
  *
- * usage: ecu_thermal [-p prio] [-P period_us] [-b budget_us] [-w window] [-d seconds]
- *                    [-s seed] [-T pareto_alpha] [-c cpu]
+ * usage: ecu_thermal [-p prio] [-P period_us] [-b budget_us] [-D deadline_us] [-w window]
+ *                    [-d seconds] [-s seed] [-T pareto_alpha] [-c cpu]
+ *
+ * -D: the actuator command is due this long after each release (default: the
+ * period). Every cycle passes its release time to twig_cycle_begin_at(), so a
+ * cycle that was preempted before it began, and finished after release +
+ * deadline, is a miss even if its own compute fitted the budget.
  */
 #include <twig/twig.h>
 
@@ -176,14 +181,15 @@ static void pin_cpu(int cpu)
 int main(int argc, char **argv)
 {
     int prio = 40, opt, cpu = -1;
-    uint64_t period_us = 10000, budget_us = 2000;
+    uint64_t period_us = 10000, budget_us = 2000, deadline_us = 0;
     uint32_t window = 20;
     double seconds = 0, alpha = 0, cal_pct = -1;
-    while ((opt = getopt(argc, argv, "p:P:b:w:d:s:T:c:H:")) != -1) {
+    while ((opt = getopt(argc, argv, "p:P:b:D:w:d:s:T:c:H:")) != -1) {
         switch (opt) {
         case 'p': prio = atoi(optarg); break;
         case 'P': period_us = strtoull(optarg, NULL, 10); break;
         case 'b': budget_us = strtoull(optarg, NULL, 10); break;
+        case 'D': deadline_us = strtoull(optarg, NULL, 10); break;
         case 'w': window = (uint32_t)strtoul(optarg, NULL, 10); break;
         case 'd': seconds = atof(optarg); break;
         case 's': rng_s = strtoull(optarg, NULL, 10) | 1u; break;
@@ -191,13 +197,14 @@ int main(int argc, char **argv)
         case 'c': cpu = atoi(optarg); break;
         case 'H': cal_pct = atof(optarg); break;
         default:
-            fprintf(stderr, "usage: ecu_thermal [-p prio] [-P period_us] [-b budget_us] [-w window] "
+            fprintf(stderr, "usage: ecu_thermal [-p prio] [-P period_us] [-b budget_us] [-D deadline_us] [-w window] "
                             "[-d s] [-s seed] [-T pareto_alpha] [-c cpu] | -H pct_of_budget\n");
             return 2;
         }
     }
-    if (period_us == 0 || budget_us == 0 || budget_us > period_us || window == 0 || (alpha != 0 && alpha <= 1.0)) {
-        fprintf(stderr, "ecu_thermal: need 0 < budget <= period, window > 0, alpha > 1\n");
+    if (period_us == 0 || budget_us == 0 || budget_us > period_us || window == 0 || (alpha != 0 && alpha <= 1.0) ||
+        (deadline_us && (deadline_us < budget_us || deadline_us > period_us))) {
+        fprintf(stderr, "ecu_thermal: need 0 < budget <= deadline <= period, window > 0, alpha > 1\n");
         return 2;
     }
     if (cal_pct >= 0) {
@@ -211,7 +218,8 @@ int main(int argc, char **argv)
     if (rc) fprintf(stderr, "ecu_thermal: SCHED_FIFO %d: %s (continuing)\n", prio, strerror(rc));
 
     twig_app_t app = { .app = "ecu_thermal", .period_ns = period_us * 1000, .budget_ns = budget_us * 1000,
-                       .window_cycles = window, .nflags = NFLAGS, .flags = FLAGS };
+                       .window_cycles = window, .nflags = NFLAGS, .flags = FLAGS,
+                       .deadline_ns = deadline_us * 1000 };
     twig_t *t = twig_open(&app);
     if (!t) { perror("ecu_thermal: twig_open"); return 1; }
 
@@ -233,7 +241,8 @@ int main(int argc, char **argv)
     fflush(stdout);
 
     while (!stop && (!limit || cycles < limit)) {
-        if (twig_cycle_begin(t)) {                  /* safe point */
+        uint64_t release = (uint64_t)next.tv_sec * 1000000000ull + (uint64_t)next.tv_nsec;
+        if (twig_cycle_begin_at(t, release)) {      /* safe point; release timed */
             gen_changes++;
             pid.init = 0;
             if (twig_orphaned(t) && !fallback_cycle) {

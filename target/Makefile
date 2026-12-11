@@ -92,8 +92,12 @@ $(OUT)/evt_test: tests/evt_test.c tests/evt_vectors.inc twigd/evt.c twigd/evt.h 
 $(OUT)/unit_test: tests/unit_test.c include/twig/trace.h twigd/evt.c twigd/sha256.c $(OUT)/libtwig.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ tests/unit_test.c twigd/evt.c twigd/sha256.c $(OUT)/libtwig.a -lm $(LDLIBS)
 
+# End-to-end release timing (T15) against a running twigd: host/tests/test_release_c.py.
+$(OUT)/release_test: tests/release_test.c $(OUT)/libtwig.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(OUT)/libtwig.a $(LDLIBS)
+
 ifeq ($(PLATFORM),linux-sim)
-check: $(OUT)/evt_test $(OUT)/unit_test
+check: $(OUT)/evt_test $(OUT)/unit_test $(OUT)/release_test
 	$(OUT)/evt_test
 	$(OUT)/unit_test
 else

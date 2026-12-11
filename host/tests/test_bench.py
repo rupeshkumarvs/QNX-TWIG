@@ -96,3 +96,17 @@ def test_scenario_i_judges_pickup_by_generation_not_by_machine_speed():
     assert _i_picked_up(ev(19, [last["gen"] - 2] * 5))[0] is False          # stale view after the last flip
     assert _i_picked_up(ev(2, [last["gen"]] * 5))[0] is False               # flips never picked up mid-run
     assert _i_picked_up(ev(19, []))[0] is None                              # not observed: inconclusive
+
+
+def test_scenario_d_reports_release_timing_without_changing_old_verdicts():
+    from twig.scenarios import _d_interference
+    set_ev = {"ev": "set", "key": "ctl", "t": 0}
+    old = Evidence([set_ev, {"ev": "window", "app": "ecu_thermal", "t": 5, "cycles": 20, "misses": 2}],
+                   None, {}, {}, {"ok": True})
+    ok, text = _d_interference(old)
+    assert ok is True and "release timing not recorded" in text          # protocol-2 ledger: same verdict
+    new = Evidence([set_ev, {"ev": "window", "app": "ecu_thermal", "t": 5, "cycles": 20, "misses": 2, "timed": 20,
+                             "late": 1, "rel_max_ns": 3_300_000, "resp_max_ns": 4_400_000}],
+                   None, {}, {}, {"ok": True})
+    ok, text = _d_interference(new)
+    assert ok is True and "20/20 cycles timed" in text and "1 late" in text and "3300 us" in text

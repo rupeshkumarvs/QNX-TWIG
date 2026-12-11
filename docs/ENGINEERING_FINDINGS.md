@@ -175,7 +175,9 @@ show QNX timing or QNX kernel behaviour.
 |---|---|
 | Severity | Medium (coverage gap) |
 | Root cause | libtwig times *execution* (`twig_cycle_begin` to `twig_cycle_end`). Interference that delays the *release* of a cycle (preemption before `begin`) is not counted as a miss. Scenario D shows this: strong interference produced only 1–2 misses. |
-| Status | **NOT IMPLEMENTED**. Proposed: record `begin − expected release` per cycle and add it to the window. |
+| Fix | `twig_cycle_begin_at(t, release_ns)` takes the instant the cycle was due (for a `clock_nanosleep(TIMER_ABSTIME)` loop, the time it slept until). `twig_cycle_end()` then judges the cycle with `twig_cycle_verdict()`: a miss if execution > budget **or** response (end − release) > deadline (`twig_app_t.deadline_ns`, default the period; `twig_open()` rejects a deadline outside [budget, period]). Windows carry `timed`, `late`, `rel_max_ns`, `resp_max_ns` (`TWIG_PROTO` 3), twigd logs them and rejects inconsistent counts. Late cycles flow into every guardrail layer as ordinary misses, and their kernel-trace marker spans release to end so `twig why` sees what delayed the start. The demo loops pass their release; scenario D gives `ecu_thermal` a 4 ms actuator deadline (`-D 4000`). |
+| Test | `unit_test.c` (verdict boundaries); `host/tests/test_release_c.py` (real twigd, a cycle released 9 ms earlier with a 4 ms deadline is a miss while its execution fits the budget); scenario D reports release timing in its evidence text (its verdict criteria are unchanged, so ledgers recorded before protocol 3 judge as before). |
+| Status | **FIXED** on linux-sim. Target-verified: no (no QNX SDP here). |
 
 ### T16 A rollback also resets and latches operator-set knobs
 

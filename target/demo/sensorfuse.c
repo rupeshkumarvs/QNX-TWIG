@@ -219,7 +219,8 @@ int main(int argc, char **argv)
     fflush(stdout);
 
     while (!stop && (!limit || cycles < limit)) {
-        if (twig_cycle_begin(t))             /* safe point: flags may change here only */
+        uint64_t release = (uint64_t)next.tv_sec * 1000000000ull + (uint64_t)next.tv_nsec;
+        if (twig_cycle_begin_at(t, release)) /* safe point: flags may change here only */
             ema.init = kf.init = pf.init = 0;  /* new variant starts from the next fix */
 
         /* lead vehicle: weaving range plus periodic hard braking */

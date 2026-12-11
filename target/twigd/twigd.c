@@ -808,16 +808,19 @@ static void on_window(int slot, const twig_window_t *w, uint64_t now)
     client_t *c = &S.cl[slot];
     exp_t *e = &S.exp;
 
-    if (w->cycles == 0 || w->cycles > 10000000u || w->misses > w->cycles) {
+    if (w->cycles == 0 || w->cycles > 10000000u || w->misses > w->cycles ||
+        w->timed > w->cycles || w->late > w->timed || w->late > w->misses) {
         ev("\"ev\":\"window_invalid\",\"app\":\"%s\",\"id\":%u", c->app, w->id);
         return;
     }
     ev("\"ev\":\"window\",\"app\":\"%s\",\"id\":%u,\"gen\":%u,\"cycles\":%u,\"misses\":%u,"
        "\"mean_ns\":%" PRIu64 ",\"p99_ns\":%" PRIu64 ",\"max_ns\":%" PRIu64 ","
-       "\"metric_mean\":%.9g,\"breach\":%u,\"t_start\":%" PRIu64,
+       "\"metric_mean\":%.9g,\"breach\":%u,\"t_start\":%" PRIu64 ","
+       "\"timed\":%u,\"late\":%u,\"rel_max_ns\":%" PRIu64 ",\"resp_max_ns\":%" PRIu64,
        c->app, w->id, w->gen, w->cycles, w->misses, w->sum_ns / w->cycles,
        twig_hist_quantile_ns(w->hist, w->cycles, 0.99), w->max_ns,
-       w->metric_n ? w->metric_sum / w->metric_n : 0.0, w->breach, w->t_start_ns);
+       w->metric_n ? w->metric_sum / w->metric_n : 0.0, w->breach, w->t_start_ns,
+       w->timed, w->late, w->rel_max_ns, w->resp_max_ns);
 
     /* First window running the rolled-back generation: rollback complete. */
     if (c->rb_gen && w->gen == c->rb_gen) {

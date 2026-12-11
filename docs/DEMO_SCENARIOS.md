@@ -119,7 +119,7 @@ QNX results: 12 PASS, 0 FAIL, 1 INCONCLUSIVE on QNX 8.0 x86_64 in a QEMU/KVM vir
 
 **Configuration and stimulus.** A higher-priority competing process pinned to the ECU's CPU runs 3 ms bursts every 20 ms while the feature computes for about half the cycle budget (1 ms, calibrated).
 
-**Expected behaviour.** Bursts that land inside a cycle's compute phase show up as deadline misses; once they exceed the miss budget the deterministic layer rolls the optional feature back. (Bursts that only delay a cycle's start are release jitter, which twig does not measure.)
+**Expected behaviour.** Every cycle is timed from its release, and the actuator command is due 4 ms after it. Bursts that land inside a cycle's compute phase, and bursts that delay its start past the deadline (release jitter), show up as deadline misses; once they exceed the miss budget the deterministic layer rolls the optional feature back.
 
 **Pass/fail criteria**
 

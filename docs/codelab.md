@@ -142,13 +142,22 @@ twig_app_t app = { .app = "myloop", .period_ns = 1000000, .budget_ns = 300000,
 twig_t *t = twig_open(&app);              /* at init: MsgSend REGISTER */
 
 for (;;) {
-    twig_cycle_begin(t);                   /* safe point: 1 atomic load  */
+    uint64_t release = next.tv_sec * 1000000000ull + next.tv_nsec;
+    twig_cycle_begin_at(t, release);       /* safe point: 1 atomic load  */
     if (twig_get(t, 0) == 1) fast(); else classic();
     twig_metric(t, error * error);         /* optional quality metric    */
     twig_cycle_end(t);                     /* ClockCycles timing         */
+    timespec_add_ns(&next, app.period_ns);
     clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
 }
 ```
+
+`twig_cycle_begin_at()` takes the instant the cycle was due. A cycle then
+misses if its compute overran the budget **or** if it ended after release +
+deadline (`.deadline_ns`, default the period): preemption before the cycle
+began delays the output as much as a slow computation does. Windows report
+`late`, the worst release latency and the worst response time. Plain
+`twig_cycle_begin()` still works and judges execution time only.
 
 Link with `target/build/<arch>/libtwig.a`. In the cycle, no call blocks and
 nothing allocates. When a telemetry window closes, the library sends one
