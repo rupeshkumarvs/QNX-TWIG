@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex">
+<title>Twig console · QNX</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="page-console">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="/" aria-label="TWIG for QNX, about"><svg class="mark" viewBox="0 0 64 40" aria-hidden="true"><defs><linearGradient id="qnx-grad-top" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff7a3d"/><stop offset=".45" stop-color="#ff443a"/><stop offset="1" stop-color="#ff4f8b"/></linearGradient></defs><rect x="1" y="1" width="62" height="38" rx="9" fill="url(#qnx-grad-top)"/><text x="32" y="27.2" text-anchor="middle" font-family="system-ui, sans-serif" font-weight="800" font-size="20" letter-spacing="-0.8" fill="#fff">QNX</text></svg><strong>TWIG</strong><span class="crumb">/ QNX experiment console</span></a>
+  <nav class="topnav" id="topnav" aria-label="Console" hidden>
+    <button id="show-home" aria-current="page">Home</button>
+    <button id="show-exchange">Exchange</button>
+    <button id="show-cast">Cast</button>
+    <button id="show-approvals">Approvals <span id="ap-count" class="pill">0</span></button>
+    <button id="show-graph" class="grp">Knowledge graph</button>
+    <button id="show-deck" class="grp">Flight Deck</button>
+    <button id="show-port">Portability</button>
+    <button id="show-faults">Faults</button>
+    <button id="show-voice">Voice</button>
+    <button id="show-metrics" class="grp">Metrics</button>
+  </nav>
+  <span class="right">
+    <span id="health" class="pill" role="status" aria-live="polite">connecting…</span>
+    <span id="who"></span>
+    <button id="palette-btn" class="ghost kbd-btn" type="button" hidden aria-keyshortcuts="Control+K Meta+K" title="Jump anywhere (Ctrl+K)">⌘K</button>
+    <button id="contrast" class="ghost kbd-btn" type="button" aria-pressed="false" title="High contrast">Contrast</button>
+    <button id="signout" class="ghost" hidden>Sign out</button>
+  </span>
+</header>
+
+
+<div id="app" class="layout" hidden>
+  <nav class="side" aria-label="Runs">
+    <h2>Runs</h2>
+    <ul id="runs" class="runs"><li class="muted">Loading…</li></ul>
+    <h2>Online</h2>
+    <ul id="presence" class="presence"></ul>
+  </nav>
+
+  <main id="main" tabindex="-1">
+    <div class="console-head">
+      <span class="kicker">// QNX <span>·</span> console <span>·</span> signed in <span class="plus" aria-hidden="true">+</span></span>
+      <h1 class="display">Ask. Approve. <em>See.</em></h1>
+      <p class="lede">One place to ask, approve and see. Every figure below is read from this server's journal, store or the target's ledger.</p>
+    </div>
+    <form id="intent" class="intent" aria-label="What do you want to do?">
+      <span class="prompt" aria-hidden="true">›</span>
+      <label for="q" class="sr">What do you want to do?</label>
+      <input id="q" autocomplete="off" placeholder="is kalman better than ema?  ·  why was filter rolled back on car-17?  ·  roll out filter=kalman">
+      <label for="lang" class="sr">Language</label>
+      <select id="lang"><option value="en-IN">English</option><option value="hi-IN">हिन्दी</option><option value="ta-IN">தமிழ்</option></select>
+      <button type="button" id="mic" aria-pressed="false" title="Speak (voice)">Voice</button>
+      <button type="submit" id="go">Run</button>
+    </form>
+    <p id="voice-line" class="muted" aria-live="polite"></p>
+    <p id="flash" role="alert" class="err"></p>
+    <div id="view" aria-live="polite"></div>
+  </main>
+
+  <aside class="feed" aria-label="Live activity">
+    <h2>Activity</h2>
+    <ol id="feed" class="feed-list"><li class="feed-empty">Live journal events appear here as they happen.</li></ol>
+  </aside>
+</div>
+<footer class="status" aria-label="Status">
+  <span class="led" id="foot-led">connecting</span>
+  <span class="rule">AI <b>proposes</b> · a person <b>approves</b> · the QNX target <b>decides</b> · statistics <b>judge</b></span>
+  <span id="foot-schema"></span>
+  <span id="tm-note">QNX is a trademark of BlackBerry Limited. TWIG is an independent project, not affiliated with or endorsed by BlackBerry QNX.</span>
+</footer>
+<script src="app.js" type="module"></script>
+</body>
+</html>

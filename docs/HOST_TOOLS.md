@@ -22,7 +22,7 @@ cd host && python3 -m twig --target root@<qnx> flags
 | Command | What it does |
 |---|---|
 | `plan "is kalman better? kill it fast if it overruns"` | An LLM (Sarvam by default) reads the live flag catalog and the QNX knowledge notes and proposes a spec. **twigd validates it on the target**; on rejection the planner gets every reason and revises. `--rules` plans offline; `--start` runs it. |
-| `ask "how do I notify a server without blocking?"` | Q&A grounded in `host/kb/` (curated QNX 8.0 notes, each linked to its QNX docs page). Citations to notes that were not retrieved are flagged. If no LLM is reachable, it returns the retrieved notes. |
+| `ask "how do I notify a server without blocking?"` | Q&A grounded in `host/twig/data/kb/` (curated QNX 8.0 notes, each linked to its QNX docs page). Citations to notes that were not retrieved are flagged. If no LLM is reachable, it returns the retrieved notes. |
 | `flagsmith-sync --identity car-17` | Pulls the device's Flagsmith values (`qnx_<flag>` features, segments and percentage splits included) and asks twigd to apply them. twigd refuses anything outside the schema or latched; `--report-refusals` writes refusals back as identity traits so a segment can exclude that device. |
 | `analyze events.jsonl --follow` | Live verdicts with always-valid p-values. |
 | `report events.jsonl -o report.html [--explain]` | Self-contained HTML dashboard (light and dark mode, hover tooltips, tables). `--explain` adds an LLM narrative that may not change the statistical verdict. |

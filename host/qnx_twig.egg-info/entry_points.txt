@@ -1,0 +1,3 @@
+[console_scripts]
+twig = twig.__main__:main
+twig-analyze = twig_analyze:main

@@ -107,7 +107,7 @@ host can bypass them.
 | `skills.py` | Versioned skill registry: purpose, input/output schemas, write flag, untrusted-output flag, timeout, crash reconciliation, eval suites. Plugins (`$TWIG_PLUGINS`) must be named `plugin.*` and get no permissions of their own. |
 | `workflow.py` | Intent classifier (EN/HI/TA) and versioned procedures, plus the durable engine: DAG with parallel steps, persisted transitions, retries with backoff, dead-letter queue, polling without threads, human approval and review checkpoints, compensation (automatic rollout revert), cancellation (revokes grants), crash resume with idempotent reconciliation, procedural learning. |
 | `telemetry.py` | OpenTelemetry GenAI span names (`invoke_workflow`, `invoke_agent`, `execute_tool`, `gen_ai.*` attributes); OTLP/JSON export to a file or `$OTEL_EXPORTER_OTLP_ENDPOINT`. |
-| `evals.py` + `host/evals/*.json` | Intent, planner and end-to-end workflow suites scored on outcomes and trajectories; ablation (remove a step, measure the drop); failure-to-test capture; regression detection across recorded runs. |
+| `evals.py` + `host/twig/data/evals/*.json` | Intent, planner and end-to-end workflow suites scored on outcomes and trajectories; ablation (remove a step, measure the drop); failure-to-test capture; regression detection across recorded runs. |
 | `ui.py` + `server.py` + `web/` | Generative UI from a fixed, validated component catalogue; HTTP API with role checks, 409 on approval races, PII scrubbing, CSP; live event stream; presence; comments; voice (Web Speech API, en-IN/hi-IN/ta-IN, barge-in, two-step spoken approval). |
 | `mcp.py` | MCP server: read-only skills through the gateway (`structuredContent`, untrusted output marked), and `twig_intent`, which creates a run whose consequential steps wait for a human. |
 | `sim.py` | Simulated twigd for tests, evals and demos (a Python stand-in for twigctl replies, distinct from the C linux-sim build). Labelled as simulation everywhere it is used. |
@@ -179,7 +179,7 @@ approval gate is untouched. High contrast is a token override on
 share runs · 11 gated, reversible rollouts · 12 collaboration conflicts, scopes,
 four-eyes · 13 traces and journal · 14 retries, dead letters, visible failures ·
 15 the earlier host tests still pass. Since then: `test_hardening.py`, `test_bench.py`,
-`test_evt_c.py`, `test_exchange.py`, `test_cast.py`, `test_pages.py`, `test_gate.py`, `test_sshsig.py`, `test_kev.py`, `test_docs.py` (313 tests in total, TEST_MATRIX.md).
+`test_evt_c.py`, `test_exchange.py`, `test_cast.py`, `test_pages.py`, `test_gate.py`, `test_sshsig.py`, `test_kev.py`, `test_docs.py` (314 tests in total, TEST_MATRIX.md).
 
 ## Known duplication (not consolidated)
 

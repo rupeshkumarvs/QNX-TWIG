@@ -8,7 +8,7 @@ verification status. verify_with_qcc() compiles a probe with the real toolchain 
 otherwise status stays "unverified" (never "verified").
 """
 from __future__ import annotations
-import os, re, shutil, subprocess, tempfile, json
+import os, re, shutil, subprocess, tempfile
 
 QNX_DEFS = {"__QNX__": 1, "__QNXNTO__": 1, "__unix__": 1}
 EXTRA_LINUX: set[str] = set()      # project macros that are only defined for Linux builds (e.g. QNXSIM)
@@ -53,7 +53,7 @@ SAFE_FIXES = {"QP014": (re.compile(r"[ \t]+-l(rt|pthread)\b"), "")}
 
 def clean(src: str) -> list[str]:
     """Blank comments and string/char literal *contents* (keeps line count and column positions)."""
-    out, i, n, st = [], 0, len(src), None
+    i, n, st = 0, len(src), None
     buf = []
     while i < n:
         c, d = src[i], src[i:i + 2]

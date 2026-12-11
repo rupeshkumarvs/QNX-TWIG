@@ -20,7 +20,7 @@ ledger lets anyone re-check every step.
 
 | Built with `qcc` | Ran on QNX 8.0 | Scenarios on QNX | Rollback priority | Kernel-trace root cause | Host tests |
 |---|---|---|---|---|---|
-| SDP 8.0.6, **x86_64 and aarch64le**, 0 warnings | x86_64 VM (QEMU/KVM) and aarch64le VM (emulated) | A–K: **11 PASS**, 1 INCONCLUSIVE, 0 FAIL · T: **PASS** | **= the loop's** (pulse priority inheritance: 50 in the demo, 40 in scenario H) | `twigload` prio 60 ran **3.02 ms** of a 4.31 ms missed cycle | 313, CI green |
+| SDP 8.0.6, **x86_64 and aarch64le**, 0 warnings | x86_64 VM (QEMU/KVM) and aarch64le VM (emulated) | A–K: **11 PASS**, 1 INCONCLUSIVE, 0 FAIL · T: **PASS** | **= the loop's** (pulse priority inheritance: 50 in the demo, 40 in scenario H) | `twigload` prio 60 ran **3.02 ms** of a 4.31 ms missed cycle | 314, CI green |
 
 > **Evidence status, read this first.** The target code builds with `qcc`
 > (QNX SDP 8.0.6) for **x86_64 and aarch64le**, 0 warnings each. The demo has
@@ -497,7 +497,7 @@ detail: [docs/QNX_TARGET_VERIFICATION.md](docs/QNX_TARGET_VERIFICATION.md).
 |---|---|
 | `target-linux-sim` (gcc, clang) | target C builds with `-Werror`; unit and EVT golden-vector tests; again under ASan/UBSan |
 | `guard` | repository guardrails: no HTML sinks in the console, same-origin assets only, a stdlib-only host core, no model weights or secrets, the AGENTS.md budget, a current repo map |
-| `host` | the 313 host tests, with resource warnings as errors |
+| `host` | the 314 host tests, with resource warnings as errors |
 | `twigbench-linux-sim` | scenarios A–K on linux-sim |
 | `gate` | `twig gate` through the local GitHub Action: a guarded run passes; the **committed QNX evidence** passes `--require-platform qnx`; the linux-sim evidence **fails** it (exit 1) |
 | `exchange-ui` | the console and Exchange in headless Chromium |
@@ -678,7 +678,7 @@ says `platform=qnx`.
 |---|---|
 | **Category** | **Developer Tooling & Host Tools** (primary). Bonus target: **Best Use of QNX-Specific Technologies**. |
 | **What is shown on QNX** | Built with `qcc` (0 warnings) for x86_64 and aarch64le, run on **QNX 8.0 virtual machines**: the unsafe treatment is rejected by the target's guardrail and latched, 50/50 timed rollbacks succeed, every rollback runs at the application's own priority through pulse priority inheritance (50 in the demo, 40 in scenario H), timing comes from `ClockCycles()`, the ledgers verify, scenarios A–K give 11 PASS, 0 FAIL, 1 INCONCLUSIVE, and the kernel trace names the cause of a miss (T). [`docs/evidence/qnx/`](docs/evidence/qnx/) |
-| **What is shown in the simulation** | In the Linux simulation build the full demo runs end to end, the scenarios pass 12/12 on linux-sim, the host has 313 tests, and CI is green. |
+| **What is shown in the simulation** | In the Linux simulation build the full demo runs end to end, the scenarios pass 12/12 on linux-sim, the host has 314 tests, and CI is green. |
 | **What is not shown** | QNX on **hardware**: the timings are a VM's, and the ARM ones are emulated. A real GitHub Gist publish: that transport is tested against a mock only. |
 | **Committed QNX runs** | [`docs/evidence/qnx/`](docs/evidence/qnx/): the packages fetched back from QNX 8.0, their scorecards, scenarios A–K and T |
 | **Committed rehearsal** | [`docs/evidence/sim/demo-linux-sim/`](docs/evidence/sim/demo-linux-sim/), every file, labelled SIMULATION |
@@ -702,7 +702,7 @@ scripts/evidence.sh
 
 This runs the full demo and evidence package, as SIMULATION. For the rest:
 - `make -C target PLATFORM=linux-sim check` runs the C unit tests;
-- `python3 -m pytest -q host/tests` runs the 313 host tests;
+- `python3 -m pytest -q host/tests` runs the 314 host tests;
 - `cd host && python3 -m twig bench run all --platform linux-sim` runs
   scenarios A–K;
 - `scripts/exchange-demo.sh` runs the TWIG Exchange walkthrough (about a
@@ -735,7 +735,11 @@ demo's steps: [docs/demo-script.md](docs/demo-script.md).
 
 ## TwigBench, `twig why` and `twig gate`: the developer tools
 
-Run from `host/` as `python3 -m twig ...`.
+Run from `host/` as `python3 -m twig ...`, or install the host tools (standard
+library only, Python 3.10+) with `pip install .` from the repository root and
+run `twig ...` anywhere; TwigBench (`twig bench`) still needs a checkout,
+because it builds `target/`. Changes are listed in [CHANGELOG.md](CHANGELOG.md);
+to report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 | Command | What it does |
 |---|---|
@@ -745,10 +749,12 @@ Run from `host/` as `python3 -m twig ...`.
 | `twig bench run T --target root@<ip>` | records a QNX kernel trace around a miss and explains it |
 | `twig bench run all --platform linux-sim` | the same, locally, on the simulation |
 | `twig bench report DIR` / `compare A B` | PASS / FAIL / INCONCLUSIVE per criterion, read only from the target's ledger; a QNX vs simulation diff |
-| `twig why trace.txt --events events.jsonl --names pids.txt` | kernel-trace attribution of every miss, joined to the ledger ([docs/KERNEL_TRACE.md](docs/KERNEL_TRACE.md)) |
+| `twig why trace.txt --events events.jsonl --names pids.txt` | kernel-trace attribution of every miss, joined to the ledger ([docs/KERNEL_TRACE.md](docs/KERNEL_TRACE.md)); `--chrome-trace t.json` exports the timeline for Perfetto |
 | `twig gate DIR --require-platform qnx --sarif gate.sarif` | CI gate: re-verify, read the platform from the ledger, recompute verdicts, apply a policy; exit 0 / 1 / 2, SARIF and JUnit; also a GitHub Action in [`action.yml`](action.yml) ([docs/CI_GATE.md](docs/CI_GATE.md)) |
 | `twig verify events.jsonl --device D` | hash-chain and anchor check |
+| `twig sig verify events.jsonl --allowed-signers F` | checks an `ssh-keygen -Y sign` signature, standard library only; `twig gate` does the same for ledgers (TG013) |
 | `twig_analyze.py events.jsonl --follow` | a live verdict with an always-valid p-value |
+| `twig_analyze.py events.jsonl --markdown --plan-effect 5` | confidence intervals, effect size, the smallest effect the run could detect, and the pairs a 5 % effect needs |
 | `twig report events.jsonl -o report.html` | a self-contained HTML report |
 
 ---
@@ -867,7 +873,7 @@ on a phone. Every view, as screenshots: [docs/SCREENSHOTS.md](docs/SCREENSHOTS.m
 | Scenarios A–K | **on QNX 8.0 (VM): 11 PASS, 0 FAIL, 1 INCONCLUSIVE** (E: the heavy tail stayed inside the miss budget; K passed on re-run after the fix). **12/12 PASS on linux-sim** in the committed run |
 | Scenario T (kernel-trace root cause) | **on QNX 8.0 (VM): PASS**, re-judged on the host after a parser fix (FAIL as run); confirmed by an independent count. Not run on aarch64le or hardware. INCONCLUSIVE on linux-sim by design |
 | Guardrail and analyser statistics | validated by Monte-Carlo against ground truth (SIMULATION) |
-| Host tests | 313/313 pass (198 core tests, including 10 for the CI gate, 16 for the kernel-trace parser, 5 for the Cast, 2 for the pages and 1 that keeps these counts true, plus 115 Exchange tests), with resource warnings as errors |
+| Host tests | 314/314 pass (199 core tests, including 10 for the CI gate, 16 for the kernel-trace parser, 5 for the Cast, 2 for the pages and 1 that keeps these counts true, plus 115 Exchange tests), with resource warnings as errors |
 | CI gate and GitHub Action | **verified in CI**: committed QNX evidence passes `--require-platform qnx`, linux-sim evidence fails it. Upload of the SARIF to GitHub code scanning not tested |
 | TWIG Exchange | **verified on host** with linux-sim evidence; browser-checked; Gist transport against a mock only |
 | Live Sarvam and Flagsmith | not re-checked in the latest pass |
@@ -890,7 +896,7 @@ target/            C11, builds with qcc (QNX) or for linux-sim
   sim/             linux-sim: emulation of QNX message passing (SIMULATION)
 host/twig/         Python: TwigBench, verify, why (kev.py), gate, stats, Exchange, console,
                    Flight Deck replays, workbench tools, voice agent
-host/tests/        the 313 host tests
+host/tests/        the 314 host tests
 scripts/           evidence.sh, judge.sh, demo.sh, ci-gate.sh, gen_readme_charts.py, …
 docs/evidence/qnx/ every run fetched back from QNX 8.0, as committed evidence
 docs/evidence/sim/ the linux-sim rehearsal and Monte-Carlo studies
