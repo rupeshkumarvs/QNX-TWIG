@@ -4,7 +4,7 @@
 #   source ~/qnx800/qnxsdp-env.sh
 #   make -C target                 # x86_64 (QEMU target)
 #   make -C target ARCH=aarch64le  # Raspberry Pi 4/5 and other ARMv8 boards
-#   -> target/build/<arch>/{twigd,twigctl,sensorfuse,ecu_thermal,twigload,twigbench,evt_test}
+#   -> target/build/<arch>/{twigd,twigctl,sensorfuse,ecu_thermal,twigload,twigbench,evt_test,guard_test}
 #
 # Linux SIMULATION (gcc/clang + target/sim/qnxsim.c; NOT QNX, results are
 # labelled linux-sim everywhere):
@@ -49,7 +49,7 @@ else
 endif
 
 BINS = $(OUT)/twigd $(OUT)/twigctl $(OUT)/sensorfuse $(OUT)/ecu_thermal $(OUT)/twigload \
-       $(OUT)/twigbench $(OUT)/evt_test
+       $(OUT)/twigbench $(OUT)/evt_test $(OUT)/guard_test
 
 all: $(BINS)
 
@@ -66,8 +66,8 @@ $(OUT)/libtwig.a: $(OUT)/libtwig.o $(SIMOBJ)
 	rm -f $@
 	$(AR) $@ $^
 
-$(OUT)/twigd: twigd/twigd.c include/twig/trace.h twigd/evt.c twigd/evt.h twigd/sha256.c twigd/sha256.h $(OUT)/libtwig.a
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ twigd/twigd.c twigd/evt.c twigd/sha256.c $(OUT)/libtwig.a -lm $(LDLIBS)
+$(OUT)/twigd: twigd/twigd.c include/twig/trace.h twigd/evt.c twigd/evt.h twigd/sha256.c twigd/sha256.h twigd/guard.c twigd/guard.h $(OUT)/libtwig.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ twigd/twigd.c twigd/evt.c twigd/sha256.c twigd/guard.c $(OUT)/libtwig.a -lm $(LDLIBS)
 
 $(OUT)/twigctl: twigctl/twigctl.c $(OUT)/libtwig.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(OUT)/libtwig.a $(LDLIBS)
@@ -92,17 +92,23 @@ $(OUT)/evt_test: tests/evt_test.c tests/evt_vectors.inc twigd/evt.c twigd/evt.h 
 $(OUT)/unit_test: tests/unit_test.c include/twig/trace.h twigd/evt.c twigd/sha256.c $(OUT)/libtwig.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ tests/unit_test.c twigd/evt.c twigd/sha256.c $(OUT)/libtwig.a -lm $(LDLIBS)
 
+# The deterministic guardrail core on scripted window sequences; its output
+# is compared with host/twig/guard.py by host/tests/test_guard_c.py.
+$(OUT)/guard_test: tests/guard_test.c twigd/guard.c twigd/guard.h | $(OUT)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -Itwigd -o $@ tests/guard_test.c twigd/guard.c
+
 # End-to-end release timing (T15) against a running twigd: host/tests/test_release_c.py.
 $(OUT)/release_test: tests/release_test.c $(OUT)/libtwig.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(OUT)/libtwig.a $(LDLIBS)
 
 ifeq ($(PLATFORM),linux-sim)
-check: $(OUT)/evt_test $(OUT)/unit_test $(OUT)/release_test
+check: $(OUT)/evt_test $(OUT)/unit_test $(OUT)/release_test $(OUT)/guard_test
+	$(OUT)/guard_test > $(OUT)/guard_vectors.jsonl && tail -n 1 $(OUT)/guard_vectors.jsonl
 	$(OUT)/evt_test
 	$(OUT)/unit_test
 else
-check: $(OUT)/evt_test
-	@echo "copy $(OUT)/evt_test to the QNX target and run it; it exits 0 on success"
+check: $(OUT)/evt_test $(OUT)/guard_test
+	@echo "copy $(OUT)/evt_test and $(OUT)/guard_test to the QNX target and run them; each exits 0 on success"
 endif
 test: check
 

@@ -14,8 +14,15 @@ gives identical output.
 ## 1. The two-layer guardrail
 
 twigd decides on rollback per telemetry window (`target/twigd/twigd.c`).
-`host/twig/evt_study.py` applies exactly the same rules, using the same fit
-(`host/twig/evt.py` is the tested twin of `target/twigd/evt.c`).
+`host/twig/evt_study.py` applies the same rules in the same order (predictive,
+then deterministic), with the same code twice over: the deterministic layers
+are `host/twig/guard.py`, the twin of `target/twigd/guard.c`, and the fit is
+`host/twig/evt.py`, the twin of `target/twigd/evt.c`. Each twin is checked
+against its C original on shared vectors (`test_guard_c.py`, `test_evt_c.py`).
+Before the guard core existed the study kept its own copy of these rules and
+evaluated the deterministic layer first; switching to the shared core changed
+no rollback count, only which layer is credited when both trip in the same
+window (a handful of runs per scenario).
 
 **Layer 1, deterministic** (always on, cannot be disabled):
 - *window guard*: a window with ≥ `guard` misses rolls back (default 3);
@@ -83,11 +90,11 @@ rollbacks on those that should not. Rates carry Wilson 95 % intervals.
 |---|---|---|---|---|---|---|
 | safe | 1.53e-05 | no | 0/400 | 0.0000–0.0095 | 0 | – |
 | borderline_safe | 3.07e-04 | no | 34/400 | 0.061–0.116 | 18 | predictive 33, warmup 1 |
-| risky | 2.27e-03 | yes | 391/400 | 0.958–0.988 | 329 | predictive 382, warmup 9 |
-| very_risky | 2.73e-02 | yes | 400/400 | 0.991–1.000 | 254 | budget 2, predictive 280, warmup 118 |
+| risky | 2.27e-03 | yes | 391/400 | 0.958–0.988 | 329 | predictive 383, warmup 8 |
+| very_risky | 2.73e-02 | yes | 400/400 | 0.991–1.000 | 254 | budget 2, predictive 285, warmup 113 |
 | heavy_tail | 1.21e-02 | yes | 206/400 | 0.466–0.564 | 12 | budget 99, predictive 49, warmup 58 |
 | dependent | < 1.5e-4 (0 of 20 000 simulated windows) | no | 0/400 | 0.0000–0.0095 | 0 | – |
-| drift | rises to ≈ 1 (drift ends above budget) | yes | 400/400 | 0.991–1.000 | 274 | budget 33, predictive 366, warmup 1 |
+| drift | rises to ≈ 1 (drift ends above budget) | yes | 400/400 | 0.991–1.000 | 274 | budget 31, predictive 368, warmup 1 |
 
 ### Stricter predictive bound (k = 2)
 
@@ -101,7 +108,7 @@ rollbacks on those that should not. Rates carry Wilson 95 % intervals.
 | very_risky | 2.73e-02 | yes | 400/400 | 0.991–1.000 | 148 | budget 2, predictive 288, warmup 110 |
 | heavy_tail | 1.21e-02 | yes | 168/400 | 0.373–0.469 | 0 | budget 115, warmup 53 |
 | dependent | < 1.5e-4 (0 of 20 000 simulated windows) | no | 0/400 | 0.0000–0.0095 | 0 | – |
-| drift | rises to ≈ 1 (drift ends above budget) | yes | 400/400 | 0.991–1.000 | 154 | budget 66, predictive 334 |
+| drift | rises to ≈ 1 (drift ends above budget) | yes | 400/400 | 0.991–1.000 | 154 | budget 65, predictive 335 |
 
 ### Ablation: deterministic layer only
 
@@ -115,7 +122,7 @@ rollbacks on those that should not. Rates carry Wilson 95 % intervals.
 | very_risky | 2.73e-02 | yes | 353/400 | 0.847–0.910 | 0 | budget 248, warmup 105 |
 | heavy_tail | 1.21e-02 | yes | 168/400 | 0.373–0.469 | 0 | budget 115, warmup 53 |
 | dependent | < 1.5e-4 (0 of 20 000 simulated windows) | no | 0/400 | 0.0000–0.0095 | 0 | – |
-| drift | rises to ≈ 1 (drift ends above budget) | yes | 400/400 | 0.991–1.000 | 0 | budget 397, deterministic 3 |
+| drift | rises to ≈ 1 (drift ends above budget) | yes | 400/400 | 0.991–1.000 | 0 | budget 397, reactive 3 |
 
 ### What this shows, and what it does not
 

@@ -49,6 +49,7 @@
 #include <unistd.h>
 
 #include "evt.h"
+#include "guard.h"
 #include "sha256.h"
 
 #ifdef QNXSIM
@@ -60,6 +61,7 @@
 #define MAX_BLOCKS       200
 #define MAX_LATCH        4
 #define TAIL_N           64           /* window maxima kept for the EVT fit */
+_Static_assert(TAIL_N == TWIG_GUARD_KEEP, "the fit and the miss budget cover the same windows (docs)");
 
 typedef struct {
     int      active;
@@ -79,10 +81,7 @@ typedef struct {
     /* predictive guardrail: window maxima since the last flag change */
     double   tail[TAIL_N];
     uint32_t tail_n, tail_head, tail_gen, tail_emit;
-    uint32_t gen_misses;                 /* deadline misses since that change */
-    uint32_t warm_n;                     /* full windows at the current gen   */
-    uint32_t mring[TAIL_N];              /* misses of the last TAIL_N windows */
-    uint32_t mhead, msum;
+    twig_guard_t guard;                  /* deterministic layers (guard.h)    */
 } client_t;
 
 typedef struct {
@@ -277,11 +276,18 @@ static int config_safe(int slot)
 /* Deterministic guard for one client: the stricter warm-up guard while a
  * non-default configuration has fewer than tail_min full windows behind it
  * (the predictive layer has no model yet), else the table guard. */
+static twig_guard_cfg_t guard_cfg(int slot)
+{
+    twig_guard_cfg_t g = { .guard = S.tab->guard_misses, .warmup_guard = S.warmup_guard,
+                           .miss_budget = S.miss_budget, .tail_min = S.tail_min,
+                           .window_cycles = S.cl[slot].window_cycles };
+    return g;
+}
+
 static uint32_t eff_guard(int slot)
 {
-    uint32_t g = S.tab->guard_misses;
-    if (S.cl[slot].warm_n < S.tail_min && !config_safe(slot) && S.warmup_guard < g) g = S.warmup_guard;
-    return g;
+    twig_guard_cfg_t g = guard_cfg(slot);
+    return twig_guard_effective(&S.cl[slot].guard, &g, config_safe(slot));
 }
 
 /* Call between tab_begin() and tab_end(). */
@@ -298,7 +304,7 @@ static uint32_t apply(int n, const int *f, const int64_t *v)
     tab_begin();
     for (int i = 0; i < n; i++) S.tab->flags[f[i]].value = v[i];
     S.tab->gen++;
-    for (int i = 0; i < TWIG_MAX_CLIENTS; i++) S.cl[i].warm_n = 0;
+    for (int i = 0; i < TWIG_MAX_CLIENTS; i++) twig_guard_new_table_gen(&S.cl[i].guard);
     publish_guards();
     tab_end();
     return S.tab->gen;
@@ -673,7 +679,7 @@ static int guard_rollback(int slot, const twig_window_t *w, uint64_t now, const 
         ev("\"ev\":\"rollback\",\"app\":\"%s\",\"key\":\"%s\",\"from\":%" PRId64 ",\"to\":%" PRId64 ","
            "\"window_misses\":%u,\"window_cycles\":%u,\"misses_since_change\":%u,"
            "\"mode\":\"%s\",\"handler_prio\":%d",
-           c->app, fl->decl.key, fl->value, safe, w->misses, w->cycles, c->gen_misses, mode,
+           c->app, fl->decl.key, fl->value, safe, w->misses, w->cycles, c->guard.gen_misses, mode,
            handler_prio());
         trace_rollback(c->app, fl->decl.key, fl->value, safe, mode, w);
         if (fi == e->flag) hit_exp = 1;
@@ -760,18 +766,11 @@ static int tail_update(int slot, const twig_window_t *w, uint64_t now)
     if (w->gen != c->tail_gen) {
         c->tail_gen = w->gen;
         c->tail_n = c->tail_head = c->tail_emit = 0;
-        c->gen_misses = 0;
-        memset(c->mring, 0, sizeof c->mring);
-        c->mhead = c->msum = 0;
     }
-    c->gen_misses += w->misses;
-    c->msum += w->misses - c->mring[c->mhead];          /* sliding miss budget */
-    c->mring[c->mhead] = w->misses;
-    c->mhead = (c->mhead + 1) % TAIL_N;
-    /* Windows cut short by a flag change or breach are not block maxima of
-     * the same size: keep them out of the fit. */
-    if (w->cycles < c->window_cycles) return 0;
-    if (w->gen == S.tab->gen && c->warm_n < UINT32_MAX && ++c->warm_n == S.tail_min) {
+    twig_guard_cfg_t gc = guard_cfg(slot);
+    unsigned o = twig_guard_observe(&c->guard, &gc, w->gen, S.tab->gen, w->misses, w->cycles);
+    if (!(o & TWIG_GUARD_FULL)) return 0;          /* short windows stay out of the fit */
+    if (o & TWIG_GUARD_WARM_END) {
         tab_begin();                      /* warm-up over: normal guard again */
         publish_guards();
         tab_end();
@@ -798,7 +797,7 @@ static int tail_update(int slot, const twig_window_t *w, uint64_t now)
            "\"independent\":%d,\"degenerate\":%d,\"model\":\"%s\",\"acts\":%d,\"misses_since_change\":%u",
            c->app, w->gen, g.n, g.mu, g.beta, c->budget_ns, g.p_exceed, g.p_exceed_lo, g.p_exceed * wph,
            g.pwcet_1e6, g.pwcet_1e9, g.runs_z, g.r1, g.xi, g.independent, g.degenerate,
-           twig_evt_status_name(g.status), act, c->gen_misses);
+           twig_evt_status_name(g.status), act, c->guard.gen_misses);
     }
     return act && guard_rollback(slot, w, now, "predictive");
 }
@@ -857,11 +856,10 @@ static void on_window(int slot, const twig_window_t *w, uint64_t now)
 
     if (tail_update(slot, w, now)) return;
 
-    uint32_t gm = S.tab->clients[slot].guard_misses;
-    if (w->breach || (gm && w->misses >= gm))
-        on_breach(slot, w, now, gm < S.tab->guard_misses ? "warmup" : "reactive");
-    else if (w->gen == c->tail_gen && c->msum >= S.miss_budget && !config_safe(slot))
-        on_breach(slot, w, now, "budget");
+    twig_guard_cfg_t gc = guard_cfg(slot);
+    twig_guard_mode_t mode = twig_guard_decide(&c->guard, &gc, S.tab->clients[slot].guard_misses,
+                                               (int)w->breach, w->misses, config_safe(slot));
+    if (mode != TWIG_GUARD_NONE) on_breach(slot, w, now, twig_guard_mode_name(mode));
 }
 
 static void drain(int slot, uint64_t now)

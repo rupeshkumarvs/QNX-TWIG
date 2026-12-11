@@ -106,8 +106,8 @@
       0.9881
     ],
     "rollback_by_layer": {
-      "predictive": 382,
-      "warmup": 9
+      "predictive": 383,
+      "warmup": 8
     },
     "rollback_before_first_miss": 329,
     "before_first_miss_ci95": [
@@ -127,10 +127,10 @@
       "median": 0,
       "max": 2
     },
-    "predictive_fits": 30140,
+    "predictive_fits": 30141,
     "predictive_standdown_rate": 0.1158,
     "model_status": {
-      "ok": 26650,
+      "ok": 26651,
       "dependent": 2606,
       "heavy_tail": 884
     }
@@ -147,8 +147,8 @@
       1.0
     ],
     "rollback_by_layer": {
-      "predictive": 280,
-      "warmup": 118,
+      "predictive": 285,
+      "warmup": 113,
       "budget": 2
     },
     "rollback_before_first_miss": 254,
@@ -169,11 +169,11 @@
       "median": 0,
       "max": 3
     },
-    "predictive_fits": 1418,
-    "predictive_standdown_rate": 0.2144,
+    "predictive_fits": 1431,
+    "predictive_standdown_rate": 0.218,
     "model_status": {
-      "ok": 1114,
-      "heavy_tail": 238,
+      "ok": 1119,
+      "heavy_tail": 246,
       "dependent": 66
     }
   },
@@ -211,12 +211,12 @@
       "median": 3,
       "max": 7
     },
-    "predictive_fits": 76317,
-    "predictive_standdown_rate": 0.7833,
+    "predictive_fits": 76420,
+    "predictive_standdown_rate": 0.7836,
     "model_status": {
-      "heavy_tail": 53286,
+      "heavy_tail": 53384,
       "ok": 16535,
-      "dependent": 6496
+      "dependent": 6501
     }
   },
   "dependent": {
@@ -269,8 +269,8 @@
       1.0
     ],
     "rollback_by_layer": {
-      "predictive": 366,
-      "budget": 33,
+      "predictive": 368,
+      "budget": 31,
       "warmup": 1
     },
     "rollback_before_first_miss": 274,
@@ -291,11 +291,11 @@
       "median": 0,
       "max": 4
     },
-    "predictive_fits": 56494,
-    "predictive_standdown_rate": 0.5389,
+    "predictive_fits": 56527,
+    "predictive_standdown_rate": 0.5392,
     "model_status": {
-      "ok": 26048,
-      "dependent": 29610,
+      "ok": 26050,
+      "dependent": 29641,
       "heavy_tail": 836
     }
   }

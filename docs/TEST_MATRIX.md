@@ -45,11 +45,12 @@ emulation of QNX IPC (`target/sim/`). It is never QNX evidence.
 | Judge scorecard | runs the clean `-Werror` build, the C tests, the host suite, the evidence package, the Exchange walkthrough and the browser check; re-verifies the ledger, shows that editing one number in a copy is detected, reads rollbacks, the guardrail verdict, the latch and the SIMULATION label from the files produced; QNX row BLOCKED unless the package says `platform=qnx` | Linux (and the Docker image) | `scripts/judge.sh` → `results/judge/SCORECARD.md` | pass on linux-sim: 15 PASS, 1 BLOCKED (QNX); on QNX 8.0 in a VM (`TARGET=...`): 15 PASS, 0 BLOCKED, browser skipped (`docs/evidence/qnx/scorecard/`); in Docker the browser row is SKIPPED (no browser in the image) |
 | Live console demo | seeds three users and the linux-sim ledger, starts the console on one simulated target, asks for an experiment as the operator and checks it stopped at the approval step (nothing approved by the script); tokens printed and kept in a mode-600 file, never in a URL; SIGTERM stops it in under a second | Linux, Docker | `scripts/console-demo.sh`, `docker run -p 127.0.0.1:8765:8765 twig console` | pass (manual run) |
 | Release timing, T15 (`test_release_c.py`, `unit_test.c`) | a cycle whose compute fits the budget but which ends after release + deadline counts as a miss (`late`), with release latency and response time in the window; `twig_open()` rejects a deadline outside [budget, period]; verdict boundaries in C | Linux, linux-sim build with a real twigd | `pytest host/tests/test_release_c.py` | pass (1); not run on QNX |
+| Guardrail core (`test_guard_c.py`, `guard_test.c`) | twigd's deterministic layers (reactive, warm-up, sliding miss budget) live in one pure C module, `twigd/guard.c`; golden cases in C; 3,000 seeded windows across 5 configurations replayed through the Python twin `twig/guard.py` with every output equal (observe bits, layer, budget sum, warm-up count, effective guard), every layer exercised; `evt_study` uses the twin, so the statistics are computed with the target's rules | Linux | `pytest host/tests/test_guard_c.py` | pass (2); `guard_test` not yet run on QNX |
 | Documented test counts (`test_docs.py`) | every test count in README, TEST_MATRIX, ARCHITECTURE, HACKATHON_EVIDENCE and EXCHANGE equals what the suite collects; skips on a partial run | Linux | `pytest host/tests` | pass (1) |
 | Older run views in a browser | layout, EventSource reconnect with tickets | browser | manual | `node --check` only; not browser-tested |
 
-Totals: 285 pytest tests (`python3 -m pytest -q host/tests`), 3 C test
-programs (the third, `release_test`, runs against a live twigd from `test_release_c.py`) and 12 scenarios.
+Totals: 287 pytest tests (`python3 -m pytest -q host/tests`), 4 C test
+programs (`evt_test`, `unit_test`, `guard_test`, and `release_test`, which runs against a live twigd from `test_release_c.py`) and 12 scenarios.
 
 ## What a pass does not prove
 
