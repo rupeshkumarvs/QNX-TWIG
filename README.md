@@ -42,6 +42,18 @@ ledger lets anyone re-check every step.
 > software (Python) and twigd's C code on Linux, and are labelled that way.
 > They say nothing about QNX timing.
 
+### QNX at a glance (for the hackathon form)
+
+| | |
+|---|---|
+| **QNX version** | QNX 8.0.0 (`uname`: `QNX noname 8.0.0 2026/10/30`), built with **QNX SDP 8.0.6** |
+| **Toolchain** | `qcc` with `gcc_ntox86_64` and `gcc_ntoaarch64le` 12.2.0: `source ~/qnx800/qnxsdp-env.sh && make -C target ARCH=x86_64` (or `ARCH=aarch64le`) |
+| **Target** | QEMU virtual machines made with `mkqnximage --type=qemu`: x86_64 under KVM, and aarch64le on QEMU `virt` (emulated Cortex-A57). Not a hardware board |
+| **Run it on QNX** | `TARGET=root@<qnx-ip> ARCH=x86_64 scripts/evidence.sh` builds, copies and runs the demo on the target and fetches the evidence back. Full setup: [the steps, one at a time](#the-steps-one-at-a-time) and [codelab step 0](docs/codelab.md#0-get-a-qnx-80-target-in-15-minutes-no-board-needed) |
+| **Where QNX is used** | `target/twigd/twigd.c` (`name_attach`, `MsgReceive`/`MsgReply`, pulses, `ConnectClientInfo`, timer pulses), `target/libtwig/twig.c` (`MsgSendPulse` with priority inheritance, `ClockCycles`, `TraceEvent`), and the kernel-trace reader `host/twig/kev.py` and `host/twig/kevbin.py`. The full list: [QNX-specific technology used](#qnx-specific-technology-used) |
+| **QNX evidence** | [`docs/evidence/qnx/`](docs/evidence/qnx/): build logs, `uname.txt`, ledgers and scorecards fetched back from both VMs |
+| **Licence** | Apache-2.0 ([LICENSE](LICENSE)) |
+
 ## Contents
 
 1. [Flight Deck and engineering workbench](#flight-deck-and-engineering-workbench-new)
@@ -1028,6 +1040,7 @@ commit they came from.
 | [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md) | every console dashboard |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/HOST_TOOLS.md](docs/HOST_TOOLS.md) | design and repository map; host tool reference |
 | [docs/demo-script.md](docs/demo-script.md) | the video script |
+| [docs/DEVPOST_SUBMISSION.md](docs/DEVPOST_SUBMISSION.md) | draft text for the Devpost form |
 
 ## Licence
 
