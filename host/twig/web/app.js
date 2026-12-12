@@ -579,6 +579,7 @@ async function homeData() {
 async function home() {
   state.run = null; state.voiceRoute = null; nav('show-home');
   const d = await homeData();
+  if (!current('show-home')) return;      // the user moved on while this loaded; don't draw over their view
   const canRun = state.me.perms.includes('intent');
   const ro = (style, k, v, alarm) => h('div', { class: `readout${alarm ? ' alarm' : ''}`, style, 'data-k': k }, k, h('b', {}, String(v)));
   const stage = h('div', { class: 'stage' }, h('canvas', { 'aria-hidden': 'true' }),
