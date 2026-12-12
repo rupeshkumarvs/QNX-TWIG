@@ -433,11 +433,13 @@ _add(Scenario("I", "Cycle-boundary correctness",
               "Flip a flag 300 times as fast as twigctl can while the loop runs a compute phase of about 30 % of the budget (calibrated).",
               "twigd publishes new generations in the middle of cycles, yet the application's view of its "
               "flags never changes inside a cycle (only at twig_cycle_begin). The guardrail is not under test "
-              "here: warmup_guard and miss_budget are raised, and the miss-rate test is off, so one isolated "
-              "deadline miss caused by host preemption (common on a shared Linux VM) cannot roll back and "
-              "confound the result.",
-              'ctl cfg-warm config warmup_guard 5\nctl cfg-budget config miss_budget 1000\n'
-              'ctl cfg-rate config miss_rate_ppm 0\n'
+              "here: guard_misses, warmup_guard and miss_budget are raised, and the miss-rate test and the "
+              "predictive layer are off, so a burst of late cycles caused by host preemption (common on a "
+              "shared Linux VM, and counted as misses since release jitter is) cannot roll back and confound "
+              "the result.",
+              'ctl cfg-guard config guard_misses 1000\nctl cfg-warm config warmup_guard 1000\n'
+              'ctl cfg-budget config miss_budget 1000\n'
+              'ctl cfg-rate config miss_rate_ppm 0\nctl cfg-tail config tail_risk_ppm 0\n'
               f'{ECU} -d 8 > "$O/app.out" 2>&1 & APP=$!\n"$B/twigctl" wait 500\n'
               'ctl set-horizon set mpc_horizon "$(hp 30)"\nctl set-ctl set ctl mpc\n"$B/twigctl" wait 1500\n'
               'i=0; while [ $i -lt 150 ]; do "$B/twigctl" set fan_curve eco >/dev/null; '
