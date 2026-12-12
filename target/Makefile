@@ -126,8 +126,8 @@ FUZZ_CC      ?= clang
 FUZZ_OUT      = build/fuzz
 FUZZ_SAN      = -O1 -g -std=gnu11 $(WARN) -Werror -pthread \
                 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer
-FUZZ_SRC      = fuzz/fuzz_twigd.c twigd/evt.c twigd/sha256.c libtwig/twig.c
-FUZZ_DEPS     = $(FUZZ_SRC) twigd/twigd.c twigd/evt.h twigd/sha256.h include/twig/twig.h \
+FUZZ_SRC      = fuzz/fuzz_twigd.c twigd/evt.c twigd/sha256.c twigd/guard.c libtwig/twig.c
+FUZZ_DEPS     = $(FUZZ_SRC) twigd/twigd.c twigd/evt.h twigd/sha256.h twigd/guard.h include/twig/twig.h \
                 include/twig/trace.h sim/qnxsim.c sim/qnxsim.h
 
 ifeq ($(PLATFORM),linux-sim)

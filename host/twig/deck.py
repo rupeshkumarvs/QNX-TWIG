@@ -7,12 +7,8 @@ A replay is plain JSON the browser renders. Every document carries `provenance`
 Frames hold only fields that exist in the source; a missing measurement is null, never invented.
 """
 from __future__ import annotations
-import gzip, json, pathlib
+import json, pathlib
 from . import ledger, ipc, vehicle, kev, schedmodel, spine, investigate
-
-
-def _read(p: pathlib.Path):
-    return gzip.open(p, "rt", errors="replace") if p.suffix == ".gz" else open(p, errors="replace")
 
 
 def _find(d: pathlib.Path, *names):
@@ -61,10 +57,9 @@ def from_evidence(path: str) -> dict:
     out = {"schema": 1, "provenance": prov, "source": str(evp), "ledger": {"ok": ver.get("ok"), "events": ver.get("events"), "head": ver.get("head")},
            "architecture": {"processes": [{"name": a, "role": "critical", "prio": b.get("prio")} for a, b in budget.items()], "edges": []},
            "budget": budget, "frames": frames, "markers": markers, "ipc": None, "why": None}
-    tr = _find(d, "trace.txt.gz", "trace.txt")
+    tr = _find(d, *spine.TRACE_FILES)
     if tr:
-        with _read(tr) as f:
-            L = f.read().splitlines()
+        L = kev.read_lines(tr)
         cps = int(next((x.split()[-1] for x in L[:60] if "TRACE_CYCLES_PER_SEC" in x), 0) or 0) or int(start.get("cycles_per_sec") or 0)
         rec = ipc.reconstruct(L, cps)
         tp = kev.parse(L)

@@ -19,8 +19,10 @@ Results:
   verify EVENTS [--head H]                     check the SHA-256 hash-chained ledger
   gate DIR [--policy F] [--require-platform P] [--sarif|--junit|--json OUT]   CI verdict (docs/CI_GATE.md)
   incident EVENTS [--narrate] [--lang L]       AI SRE: incidents, root cause, actions
-  why TRACE.txt [--events EVENTS] [--names PIDS] [--markdown] [--chrome-trace OUT.json]
-                                               QNX kernel trace (traceprinter text): why a deadline missed
+  why TRACE.txt|TRACE.kev [--events EVENTS] [--names PIDS] [--markdown] [--chrome-trace OUT.json]
+                                               QNX kernel trace (traceprinter text or .kev): why a deadline missed
+  kev print TRACE.kev [-o OUT] | check TRACE.kev
+                                               read a binary .kev without traceprinter; buffer-loss check
   sig verify FILE --allowed-signers F [-I ID] [-n NS]
                                                check an `ssh-keygen -Y sign` signature (FILE.sig), stdlib only
 Fleet memory and operations:
@@ -516,6 +518,9 @@ def main(argv=None) -> int:
         if c == "gate":
             from . import gate
             return gate.main(rest)
+        if c == "kev":
+            from . import kevbin
+            return kevbin.main(rest)
         if c == "why":
             from . import kev
             return kev.main(rest)

@@ -20,7 +20,7 @@ ledger lets anyone re-check every step.
 
 | Built with `qcc` | Ran on QNX 8.0 | Scenarios on QNX | Rollback priority | Kernel-trace root cause | Host tests |
 |---|---|---|---|---|---|
-| SDP 8.0.6, **x86_64 and aarch64le**, 0 warnings | x86_64 VM (QEMU/KVM) and aarch64le VM (emulated) | A–K: **11 PASS**, 1 INCONCLUSIVE, 0 FAIL · T: **PASS** | **= the loop's** (pulse priority inheritance: 50 in the demo, 40 in scenario H) | `twigload` prio 60 ran **3.02 ms** of a 4.31 ms missed cycle | 354, CI green |
+| SDP 8.0.6, **x86_64 and aarch64le**, 0 warnings | x86_64 VM (QEMU/KVM) and aarch64le VM (emulated) | A–K: **11 PASS**, 1 INCONCLUSIVE, 0 FAIL · T: **PASS** | **= the loop's** (pulse priority inheritance: 50 in the demo, 40 in scenario H) | `twigload` prio 60 ran **3.02 ms** of a 4.31 ms missed cycle | 367, CI green |
 
 > **Evidence status, read this first.** The target code builds with `qcc`
 > (QNX SDP 8.0.6) for **x86_64 and aarch64le**, 0 warnings each. The demo has
@@ -576,7 +576,7 @@ detail: [docs/QNX_TARGET_VERIFICATION.md](docs/QNX_TARGET_VERIFICATION.md).
 | `target-linux-sim` (gcc, clang) | target C builds with `-Werror`; unit and EVT golden-vector tests; again under ASan/UBSan; the committed fuzz corpus replayed through twigd under ASan/UBSan |
 | `fuzz` | libFuzzer on twigd's message dispatcher for a minute, ASan + UBSan, from the committed corpus; a finding fails the job |
 | `guard` | repository guardrails: no HTML sinks in the console, same-origin assets only, a stdlib-only host core, no model weights or secrets, the AGENTS.md budget, a current repo map |
-| `host` | the 354 host tests, with resource warnings as errors; among them the live attack suite (47 attacks on a running server); the Exchange walkthrough; the benchmark script, briefly |
+| `host` | the 367 host tests, with resource warnings as errors; among them the live attack suite (47 attacks on a running server); the Exchange walkthrough; the benchmark script, briefly |
 | `twigbench-linux-sim` | scenarios A–K on linux-sim |
 | `gate` | `twig gate` through the local GitHub Action: a guarded run passes; the **committed QNX evidence** passes `--require-platform qnx`; the linux-sim evidence **fails** it (exit 1) |
 | `exchange-ui` | the console and Exchange in headless Chromium |
@@ -757,7 +757,7 @@ says `platform=qnx`.
 |---|---|
 | **Category** | **Developer Tooling & Host Tools** (primary). Bonus target: **Best Use of QNX-Specific Technologies**. |
 | **What is shown on QNX** | Built with `qcc` (0 warnings) for x86_64 and aarch64le, run on **QNX 8.0 virtual machines**: the unsafe treatment is rejected by the target's guardrail and latched, 50/50 timed rollbacks succeed, every rollback runs at the application's own priority through pulse priority inheritance (50 in the demo, 40 in scenario H), timing comes from `ClockCycles()`, the ledgers verify, scenarios A–K give 11 PASS, 0 FAIL, 1 INCONCLUSIVE, and the kernel trace names the cause of a miss (T). [`docs/evidence/qnx/`](docs/evidence/qnx/) |
-| **What is shown in the simulation** | In the Linux simulation build the full demo runs end to end, the scenarios pass 12/12 on linux-sim, the host has 354 tests, and CI is green. |
+| **What is shown in the simulation** | In the Linux simulation build the full demo runs end to end, the scenarios pass 12/12 on linux-sim, the host has 367 tests, and CI is green. |
 | **What is not shown** | QNX on **hardware**: the timings are a VM's, and the ARM ones are emulated. A real GitHub Gist publish: that transport is tested against a mock only. |
 | **Committed QNX runs** | [`docs/evidence/qnx/`](docs/evidence/qnx/): the packages fetched back from QNX 8.0, their scorecards, scenarios A–K and T |
 | **Committed rehearsal** | [`docs/evidence/sim/demo-linux-sim/`](docs/evidence/sim/demo-linux-sim/), every file, labelled SIMULATION |
@@ -781,7 +781,7 @@ scripts/evidence.sh
 
 This runs the full demo and evidence package, as SIMULATION. For the rest:
 - `make -C target PLATFORM=linux-sim check` runs the C unit tests;
-- `python3 -m pytest -q host/tests` runs the 354 host tests;
+- `python3 -m pytest -q host/tests` runs the 367 host tests;
 - `python3 scripts/attack.py --no-write` attacks a live console 47 ways and
   prints what held (under 10 seconds: 6.5 s on a 4-CPU VM);
 - `make -C target PLATFORM=linux-sim fuzz-replay` replays the fuzz corpus
@@ -956,7 +956,7 @@ on a phone. Every view, as screenshots: [docs/SCREENSHOTS.md](docs/SCREENSHOTS.m
 | Scenarios A–K | **on QNX 8.0 (VM): 11 PASS, 0 FAIL, 1 INCONCLUSIVE** (E: the heavy tail stayed inside the miss budget; K passed on re-run after the fix). **12/12 PASS on linux-sim** in the committed run |
 | Scenario T (kernel-trace root cause) | **on QNX 8.0 (VM): PASS**, re-judged on the host after a parser fix (FAIL as run); confirmed by an independent count. Not run on aarch64le or hardware. INCONCLUSIVE on linux-sim by design |
 | Guardrail and analyser statistics | validated by Monte-Carlo against ground truth (SIMULATION) |
-| Host tests | 354/354 pass (239 core tests, including 38 for security, 10 for the CI gate, 16 for the kernel-trace parser, 5 for the Cast, 2 for the pages and 1 that keeps these counts true, plus 115 Exchange tests), with resource warnings as errors |
+| Host tests | 367/367 pass (252 core tests, including 38 for security, 10 for the CI gate, 16 for the kernel-trace parser, 13 for the `.kev` reader, 5 for the Cast, 2 for the pages and 1 that keeps these counts true, plus 115 Exchange tests), with resource warnings as errors |
 | Console security | **verified on host**: 47 attacks on a live server, 47 DEFENDED, 0 VULNERABLE; the 12 weaknesses the pass found (H9–H20 in ENGINEERING_FINDINGS) fixed, each with a regression test. Not a claim that it cannot be broken |
 | twigd memory safety | **fuzzed on linux-sim** (libFuzzer, ASan + UBSan): 3 bugs found and fixed, then 3 208 276 inputs with 0 crashes. Not fuzzed on QNX |
 | CI gate and GitHub Action | **verified in CI**: committed QNX evidence passes `--require-platform qnx`, linux-sim evidence fails it. Upload of the SARIF to GitHub code scanning not tested |
@@ -982,7 +982,7 @@ target/            C11, builds with qcc (QNX) or for linux-sim
   sim/             linux-sim: emulation of QNX message passing (SIMULATION)
 host/twig/         Python: TwigBench, verify, why (kev.py), gate, stats, Exchange, console,
                    Flight Deck replays, workbench tools, voice agent
-host/tests/        the 354 host tests
+host/tests/        the 367 host tests
 scripts/           evidence.sh, judge.sh, demo.sh, ci-gate.sh, gen_readme_charts.py, attack.py, perf.py, …
 docs/evidence/qnx/ every run fetched back from QNX 8.0, as committed evidence
 docs/evidence/sim/ the linux-sim rehearsal, Monte-Carlo studies and the twigd fuzz campaign

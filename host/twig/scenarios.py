@@ -571,7 +571,7 @@ def _t_no_trace(e: Evidence) -> str | None:
     if p != "qnx":
         return f"{NEEDS_QNX}; this run is {p}"
     if e.trace is None:
-        return f"no trace.txt: {(e.files.get('trace.out') or 'no trace.out').strip()[:200]}"
+        return f"no trace.txt or readable trace.kev: {(e.files.get('trace.out') or 'no trace.out').strip()[:200]}"
     return None
 
 
@@ -581,7 +581,8 @@ def _t_captured(e: Evidence):
         # on QNX a missing trace is a failure of this scenario, elsewhere it is expected
         return (False if why.startswith("no trace.txt") else None), why
     t = e.trace["trace"]
-    return t["events"] > 0, {k: t[k] for k in ("events", "cpus", "cycles_per_sec", "ignored_lines", "twig_markers")}
+    keys = ("events", "cpus", "cycles_per_sec", "ignored_lines", "twig_markers", "printer", "lost_buffers")
+    return t["events"] > 0, {k: t.get(k) for k in keys}
 
 
 def _t_attributed(e: Evidence):

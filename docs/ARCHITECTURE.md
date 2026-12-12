@@ -179,8 +179,8 @@ approval gate is untouched. High contrast is a token override on
 share runs · 11 gated, reversible rollouts · 12 collaboration conflicts, scopes,
 four-eyes · 13 traces and journal · 14 retries, dead letters, visible failures ·
 15 the earlier host tests still pass. Since then: `test_hardening.py`, `test_bench.py`,
-`test_evt_c.py`, `test_exchange.py`, `test_cast.py`, `test_pages.py`, `test_gate.py`, `test_sshsig.py`, `test_kev.py`, `test_docs.py`,
-and for the security pass `test_websec.py`, `test_authz.py`, `test_secaudit.py`, `test_attack.py` (354 tests in total, TEST_MATRIX.md).
+`test_evt_c.py`, `test_exchange.py`, `test_cast.py`, `test_pages.py`, `test_gate.py`, `test_sshsig.py`, `test_kev.py`, `test_kevbin.py`, `test_docs.py`,
+and for the security pass `test_websec.py`, `test_authz.py`, `test_secaudit.py`, `test_attack.py` (367 tests in total, TEST_MATRIX.md).
 
 ## Known duplication (not consolidated)
 
