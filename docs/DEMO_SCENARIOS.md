@@ -119,7 +119,7 @@ QNX results: 12 PASS, 0 FAIL, 1 INCONCLUSIVE on QNX 8.0 x86_64 in a QEMU/KVM vir
 
 **Configuration and stimulus.** A higher-priority competing process pinned to the ECU's CPU runs 3 ms bursts every 20 ms while the feature computes for about half the cycle budget (1 ms, calibrated).
 
-**Expected behaviour.** Bursts that land inside a cycle's compute phase show up as deadline misses; once they exceed the miss budget the deterministic layer rolls the optional feature back. (Bursts that only delay a cycle's start are release jitter, which twig does not measure.)
+**Expected behaviour.** Every cycle is timed from its release, and the actuator command is due 4 ms after it. Bursts that land inside a cycle's compute phase, and bursts that delay its start past the deadline (release jitter), show up as deadline misses; once they exceed the miss budget the deterministic layer rolls the optional feature back.
 
 **Pass/fail criteria**
 
@@ -232,7 +232,7 @@ QNX results: 12 PASS, 0 FAIL, 1 INCONCLUSIVE on QNX 8.0 x86_64 in a QEMU/KVM vir
 
 **Configuration and stimulus.** Flip a flag 300 times as fast as twigctl can while the loop runs a compute phase of about 30 % of the budget (calibrated).
 
-**Expected behaviour.** twigd publishes new generations in the middle of cycles, yet the application's view of its flags never changes inside a cycle (only at twig_cycle_begin). The guardrail is not under test here: warmup_guard and miss_budget are raised so one isolated deadline miss caused by host preemption (common on a shared Linux VM) cannot roll back and confound the result.
+**Expected behaviour.** twigd publishes new generations in the middle of cycles, yet the application's view of its flags never changes inside a cycle (only at twig_cycle_begin). The guardrail is not under test here: guard_misses, warmup_guard and miss_budget are raised, and the miss-rate test and the predictive layer are off, so a burst of late cycles caused by host preemption (common on a shared Linux VM, and counted as misses since release jitter is) cannot roll back and confound the result.
 
 **Pass/fail criteria**
 

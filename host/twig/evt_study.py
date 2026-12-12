@@ -2,13 +2,21 @@
 to a non-default configuration (SIMULATION ONLY: synthetic cycle times, not a
 QNX measurement):
 
-  layer 1, deterministic: a window with >= guard misses rolls back; while the
-           configuration is new (fewer than tail_min full windows) any window
-           with >= warmup_guard misses rolls back; and >= miss_budget misses
-           within the last `keep` windows rolls back (sliding budget);
-  layer 2, predictive:    from tail_min windows on, fit the last `keep` window
+  layer 1, deterministic (twig/guard.py, the twin of target/twigd/guard.c,
+           cross-checked by host/tests/test_guard_c.py): a window with >= guard
+           misses rolls back ("reactive"); while the configuration is new
+           (fewer than tail_min full windows) any window with >= warmup_guard
+           misses rolls back ("warmup"); and >= miss_budget misses within the
+           last 64 windows rolls back ("budget"); and a CUSUM on "this window
+           had a miss", allowed rate miss_rate_ppm against 10x that, rolls
+           back at rate_h ("rate");
+  layer 2, predictive:    from tail_min windows on, fit the last 64 window
            maxima (twig/evt.py, the twin of target/twigd/evt.c) and roll back
            when the model checks pass and p_exceed_lo > risk.
+
+Each window is evaluated in twigd's order: predictive first, then the
+deterministic decision, so a window that trips both is credited to
+"predictive" exactly as twigd's ledger would record it.
 
 Every scenario has a GROUND-TRUTH label computed from its generating model:
 the true probability that a window's worst cycle exceeds the budget, compared
@@ -25,6 +33,7 @@ import math
 import random
 from concurrent.futures import ProcessPoolExecutor
 
+from . import guard as guardcore
 from .evt import fit
 
 BUDGET, WINDOW = 1500e3, 50
@@ -82,13 +91,22 @@ def scenarios(windows: int):
     return out
 
 
-def run_once(sampler, rng, windows, guard=3, warmup_guard=1, tail_min=12, risk=1e-3, keep=64, k=1.0,
-             miss_budget=3, predictive=True):
+def run_once(sampler, rng, windows, guard=3, warmup_guard=1, tail_min=12, risk=1e-3, k=1.0,
+             miss_budget=3, predictive=True, miss_rate_ppm=1000, rate_h=4.5):
+    """One run, in twigd's order (twigd.c on_window): account the window in
+    the deterministic core (twig/guard.py, the twin of twigd/guard.c), then
+    the predictive layer, then the deterministic decision with the guard the
+    client was given for this window."""
+    cfg = guardcore.Config(guard=guard, warmup_guard=warmup_guard, miss_budget=miss_budget,
+                           tail_min=tail_min, window_cycles=WINDOW)
+    cfg = guardcore.rate_params(cfg, miss_rate_ppm / 1e6, rate_h)
+    g = guardcore.Guard()
+    g.new_table_gen()                       # the configuration under test was just applied
     maxima, first_miss, rb, layer, misses_before = [], None, None, None, 0
-    mring: list[int] = []
     fits = standdown = 0
     status_counts: dict[str, int] = {}
     for w in range(windows):
+        published = g.effective(cfg, config_safe=False)
         m, wm = 0.0, 0
         for c in range(WINDOW):
             t = sampler(rng, w)
@@ -98,17 +116,9 @@ def run_once(sampler, rng, windows, guard=3, warmup_guard=1, tail_min=12, risk=1
                     first_miss = w * WINDOW + c
             m = max(m, t)
         misses_before += wm
-        mring = (mring + [wm])[-keep:]
-        warm = len(maxima) < tail_min
-        if wm >= (warmup_guard if warm else guard):
-            rb, layer = (w + 1) * WINDOW, "warmup" if warm else "deterministic"
-            break
-        if sum(mring) >= miss_budget:
-            rb, layer = (w + 1) * WINDOW, "budget"
-            break
-        maxima.append(m)
-        maxima = maxima[-keep:]
-        if predictive and len(maxima) >= tail_min:
+        g.observe(cfg, 1, 1, wm, WINDOW)
+        maxima = (maxima + [m])[-guardcore.KEEP:]
+        if predictive and len(maxima) >= max(tail_min, 4):
             f = fit(maxima, BUDGET, k)
             fits += 1
             status_counts[f.status_name] = status_counts.get(f.status_name, 0) + 1
@@ -116,6 +126,10 @@ def run_once(sampler, rng, windows, guard=3, warmup_guard=1, tail_min=12, risk=1
             if f.model_ok and f.p_exceed_lo > risk:
                 rb, layer = (w + 1) * WINDOW, "predictive"
                 break
+        mode = g.decide(cfg, published, wm >= published, wm, config_safe=False)
+        if mode != "none":
+            rb, layer = (w + 1) * WINDOW, mode
+            break
     return {"first_miss": first_miss, "rollback": rb, "layer": layer, "misses_before_rollback": misses_before,
             "fits": fits, "standdown": standdown, "status": status_counts}
 
@@ -152,8 +166,9 @@ def study(runs=200, windows=300, seed=1, jobs=1, **params) -> dict:
                      "windows": windows, "window_cycles": WINDOW, "budget_us": BUDGET / 1e3, "seed": seed,
                      "risk_per_window": risk, "guard": params.get("guard", 3),
                      "warmup_guard": params.get("warmup_guard", 1), "tail_min": params.get("tail_min", 12),
-                     "k_sigma": params.get("k", 1.0), "keep": params.get("keep", 64),
-                     "miss_budget": params.get("miss_budget", 3), "predictive": params.get("predictive", True)}}
+                     "k_sigma": params.get("k", 1.0), "keep": guardcore.KEEP,
+                     "miss_budget": params.get("miss_budget", 3), "predictive": params.get("predictive", True),
+                     "miss_rate_ppm": params.get("miss_rate_ppm", 1000), "rate_h": params.get("rate_h", 4.5)}}
     tasks = [(n, runs, windows, seed, params) for n in sc]
     if jobs > 1:
         with ProcessPoolExecutor(jobs) as ex:
@@ -200,6 +215,30 @@ def study(runs=200, windows=300, seed=1, jobs=1, **params) -> dict:
     return out
 
 
+def rate_run_length(p_window: float, runs: int = 4000, seed: int = 1, miss_rate_ppm: int = 1000,
+                    rate_h: float = 4.5) -> float:
+    """Mean number of windows until the rate layer alone rolls back a
+    configuration whose windows each have a miss with probability p_window
+    (independent): the false-rollback horizon when p_window <= the allowed
+    rate, the detection delay above it. Exact CUSUM steps from twig/guard.py;
+    clean stretches are drawn as geometric gaps, so tiny rates stay cheap."""
+    cfg = guardcore.rate_params(guardcore.Config(), miss_rate_ppm / 1e6, rate_h)
+    if cfg is None or cfg.rate_up == 0 or not 0 < p_window < 1:
+        raise ValueError("rate layer off or p_window outside (0, 1)")
+    rng, total = random.Random(seed), 0
+    for _ in range(runs):
+        s, n = 0.0, 0
+        while True:
+            gap = int(math.log(1.0 - rng.random()) / math.log(1.0 - p_window))   # clean windows first
+            s = max(0.0, s + gap * cfg.rate_dn)
+            n += gap + 1
+            s = max(0.0, s + cfg.rate_up)
+            if s >= cfg.rate_h:
+                break
+        total += n
+    return total / runs
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--runs", type=int, default=200)
@@ -208,12 +247,22 @@ def main(argv=None):
     ap.add_argument("--jobs", type=int, default=1)
     ap.add_argument("--tail-min", type=int, default=12)
     ap.add_argument("--k", type=float, default=1.0)
-    ap.add_argument("--miss-budget", type=int, default=3, help="misses per `keep` windows (ablation: a huge value disables it)")
+    ap.add_argument("--miss-budget", type=int, default=3, help="misses per 64 windows (ablation: a huge value disables it)")
     ap.add_argument("--no-predictive", action="store_true", help="deterministic layer only (ablation)")
+    ap.add_argument("--miss-rate-ppm", type=int, default=1000, help="rate layer's allowed share of windows with a miss (0: off)")
+    ap.add_argument("--rate-h", type=float, default=4.5, help="rate layer's CUSUM threshold")
+    ap.add_argument("--rate-arl", action="store_true",
+                    help="print the rate layer's mean windows to rollback for several miss rates, then exit")
     ap.add_argument("--out")
     a = ap.parse_args(argv)
+    if a.rate_arl:
+        rows = {f"{p:.1e}": round(rate_run_length(p, seed=a.seed, miss_rate_ppm=a.miss_rate_ppm, rate_h=a.rate_h))
+                for p in (1e-5, 3e-4, a.miss_rate_ppm / 1e6, 2.3e-3, 1.2e-2, 2.7e-2)}
+        print(json.dumps({"kind": "SIMULATION", "miss_rate_ppm": a.miss_rate_ppm, "rate_h": a.rate_h,
+                          "mean_windows_to_rollback_by_p_window": rows}, indent=2))
+        return
     r = study(a.runs, a.windows, a.seed, a.jobs, tail_min=a.tail_min, k=a.k, predictive=not a.no_predictive,
-              miss_budget=a.miss_budget)
+              miss_budget=a.miss_budget, miss_rate_ppm=a.miss_rate_ppm, rate_h=a.rate_h)
     text = json.dumps(r, indent=2)
     if a.out:
         with open(a.out, "w", encoding="utf-8") as f:

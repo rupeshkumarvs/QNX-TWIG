@@ -23,7 +23,7 @@ extern "C" {
 #endif
 
 #define TWIG_VERSION        "0.2.0"
-#define TWIG_PROTO          2u
+#define TWIG_PROTO          3u              /* 3: release timing in windows */
 #define TWIG_DEFAULT_NAME   "twig"          /* name_attach() name and shm prefix */
 
 #define TWIG_MAX_FLAGS      16
@@ -104,6 +104,14 @@ typedef struct {
     uint32_t metric_n;
     uint32_t breach;                        /* closed early by guard breach  */
     uint32_t hist[TWIG_HIST_BUCKETS];
+    /* Release timing, only for cycles started with twig_cycle_begin_at().
+     * A cycle whose response time (end - release) exceeds the deadline is a
+     * miss even when its own execution fitted the budget: preemption before
+     * the cycle began delays the output just as much as a slow computation. */
+    uint32_t timed;                         /* cycles with a known release   */
+    uint32_t late;                          /* of those, response > deadline */
+    uint64_t rel_max_ns;                    /* worst release latency (start - release) */
+    uint64_t resp_max_ns;                   /* worst response time (end - release)     */
 } twig_window_t;
 
 /* "/<name>.s<slot>" — written by one client, read by twigd. A misbehaving
@@ -212,6 +220,10 @@ typedef struct {
     uint32_t          window_cycles;        /* telemetry window length       */
     uint32_t          nflags;
     const twig_decl_t *flags;
+    uint64_t          deadline_ns;          /* response deadline from release
+                                               (twig_cycle_begin_at); 0 means
+                                               the period (implicit deadline).
+                                               Must be >= budget, <= period. */
 } twig_app_t;
 
 /* Register with twigd (server name from $TWIG_NAME, default "twig").
@@ -221,6 +233,12 @@ void    twig_close(twig_t *t);
 
 /* Real-time safe (no blocking calls, bounded work). Call once per cycle. */
 int     twig_cycle_begin(twig_t *t);        /* safe point; 1 if flags changed */
+/* As twig_cycle_begin(), for a cycle whose release time is known: release_ns
+ * is the CLOCK_MONOTONIC instant the cycle was due (for a loop on
+ * clock_nanosleep(TIMER_ABSTIME), the time it slept until). Release latency
+ * and response time are then measured too (two clock reads per cycle), and
+ * a cycle that ends after release + deadline counts as a miss. */
+int     twig_cycle_begin_at(twig_t *t, uint64_t release_ns);
 void    twig_cycle_end(twig_t *t);
 void    twig_metric(twig_t *t, double v);   /* application quality sample    */
 int64_t twig_get(const twig_t *t, unsigned app_flag);
@@ -243,6 +261,13 @@ unsigned twig_hist_bucket(uint64_t ns);
 uint64_t twig_hist_upper_ns(unsigned bucket);
 uint64_t twig_hist_quantile_ns(const uint32_t *hist, uint64_t count, double q);
 int      twig_value_valid(const twig_decl_t *d, int64_t v);
+/* How one cycle is judged: TWIG_OVER_BUDGET if exec_ns > budget_ns,
+ * TWIG_LATE if the release is known (resp_ns != TWIG_RESP_UNKNOWN) and
+ * resp_ns > deadline_ns. Any non-zero result is a deadline miss. */
+#define TWIG_OVER_BUDGET  1u
+#define TWIG_LATE         2u
+#define TWIG_RESP_UNKNOWN UINT64_MAX
+unsigned twig_cycle_verdict(uint64_t exec_ns, uint64_t resp_ns, uint64_t budget_ns, uint64_t deadline_ns);
 uint64_t twig_now_ns(void);
 
 #ifdef __cplusplus

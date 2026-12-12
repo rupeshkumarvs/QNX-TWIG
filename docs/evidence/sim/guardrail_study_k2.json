@@ -13,7 +13,9 @@
     "k_sigma": 2.0,
     "keep": 64,
     "miss_budget": 3,
-    "predictive": true
+    "predictive": true,
+    "miss_rate_ppm": 1000,
+    "rate_h": 4.5
   },
   "safe": {
     "desc": "600us + Exp(60us)",
@@ -99,14 +101,15 @@
     "should_roll_back": true,
     "runs": 400,
     "runs_with_real_miss": 182,
-    "rollbacks": 158,
+    "rollbacks": 159,
     "rollback_rate_ci95": [
-      0.3483,
-      0.4437
+      0.3507,
+      0.4462
     ],
     "rollback_by_layer": {
       "predictive": 146,
       "warmup": 11,
+      "rate": 1,
       "budget": 1
     },
     "rollback_before_first_miss": 47,
@@ -120,19 +123,19 @@
       0.1528
     ],
     "detection_delay_cycles_after_first_miss": {
-      "median": 867,
+      "median": 889,
       "max": 12596
     },
     "misses_before_rollback": {
       "median": 1,
       "max": 3
     },
-    "predictive_fits": 91592,
+    "predictive_fits": 91593,
     "predictive_standdown_rate": 0.1063,
     "model_status": {
-      "ok": 81859,
-      "dependent": 8101,
-      "heavy_tail": 1632
+      "ok": 81854,
+      "dependent": 8114,
+      "heavy_tail": 1625
     }
   },
   "very_risky": {
@@ -140,26 +143,27 @@
     "true_p_window": 0.027282782843301434,
     "should_roll_back": true,
     "runs": 400,
-    "runs_with_real_miss": 252,
+    "runs_with_real_miss": 249,
     "rollbacks": 400,
     "rollback_rate_ci95": [
       0.9905,
       1.0
     ],
     "rollback_by_layer": {
-      "predictive": 288,
+      "predictive": 278,
+      "rate": 11,
       "warmup": 110,
-      "budget": 2
+      "budget": 1
     },
-    "rollback_before_first_miss": 148,
+    "rollback_before_first_miss": 151,
     "before_first_miss_ci95": [
-      0.3241,
-      0.4183
+      0.3314,
+      0.426
     ],
-    "rollbacks_without_any_miss": 148,
+    "rollbacks_without_any_miss": 151,
     "no_miss_rollback_ci95": [
-      0.3241,
-      0.4183
+      0.3314,
+      0.426
     ],
     "detection_delay_cycles_after_first_miss": {
       "median": 40,
@@ -169,12 +173,12 @@
       "median": 1,
       "max": 3
     },
-    "predictive_fits": 5980,
-    "predictive_standdown_rate": 0.1246,
+    "predictive_fits": 5900,
+    "predictive_standdown_rate": 0.1114,
     "model_status": {
-      "ok": 5235,
-      "heavy_tail": 396,
-      "dependent": 349
+      "ok": 5243,
+      "heavy_tail": 329,
+      "dependent": 328
     }
   },
   "heavy_tail": {
@@ -182,15 +186,17 @@
     "true_p_window": 0.012134299961333084,
     "should_roll_back": true,
     "runs": 400,
-    "runs_with_real_miss": 389,
-    "rollbacks": 168,
+    "runs_with_real_miss": 391,
+    "rollbacks": 283,
     "rollback_rate_ci95": [
-      0.3726,
-      0.4689
+      0.6611,
+      0.7499
     ],
     "rollback_by_layer": {
-      "budget": 115,
-      "warmup": 53
+      "rate": 187,
+      "budget": 45,
+      "predictive": 1,
+      "warmup": 50
     },
     "rollback_before_first_miss": 0,
     "before_first_miss_ci95": [
@@ -203,19 +209,19 @@
       0.0095
     ],
     "detection_delay_cycles_after_first_miss": {
-      "median": 1928,
-      "max": 13256
+      "median": 3084,
+      "max": 13153
     },
     "misses_before_rollback": {
       "median": 3,
-      "max": 6
+      "max": 4
     },
-    "predictive_fits": 84428,
-    "predictive_standdown_rate": 0.7772,
+    "predictive_fits": 70107,
+    "predictive_standdown_rate": 0.7451,
     "model_status": {
-      "heavy_tail": 58784,
-      "ok": 18811,
-      "dependent": 6833
+      "heavy_tail": 46603,
+      "ok": 17870,
+      "dependent": 5634
     }
   },
   "dependent": {
@@ -261,40 +267,41 @@
     "true_p_window": null,
     "should_roll_back": true,
     "runs": 400,
-    "runs_with_real_miss": 246,
+    "runs_with_real_miss": 247,
     "rollbacks": 400,
     "rollback_rate_ci95": [
       0.9905,
       1.0
     ],
     "rollback_by_layer": {
-      "predictive": 334,
-      "budget": 66
+      "predictive": 317,
+      "rate": 54,
+      "budget": 29
     },
-    "rollback_before_first_miss": 154,
+    "rollback_before_first_miss": 153,
     "before_first_miss_ci95": [
-      0.3386,
-      0.4336
+      0.3362,
+      0.431
     ],
-    "rollbacks_without_any_miss": 154,
+    "rollbacks_without_any_miss": 153,
     "no_miss_rollback_ci95": [
-      0.3386,
-      0.4336
+      0.3362,
+      0.431
     ],
     "detection_delay_cycles_after_first_miss": {
-      "median": 841,
-      "max": 8167
+      "median": 564,
+      "max": 5719
     },
     "misses_before_rollback": {
       "median": 1,
-      "max": 4
+      "max": 3
     },
-    "predictive_fits": 66976,
-    "predictive_standdown_rate": 0.54,
+    "predictive_fits": 66117,
+    "predictive_standdown_rate": 0.535,
     "model_status": {
-      "ok": 30808,
-      "dependent": 35506,
-      "heavy_tail": 662
+      "ok": 30746,
+      "dependent": 34677,
+      "heavy_tail": 694
     }
   }
 }

@@ -27,7 +27,7 @@ def _ns(tr, c):
 def investigate(path: str) -> dict:
     d = pathlib.Path(path)
     evp = spine._find(d, "events.jsonl")
-    trp = spine._find(d, "trace.txt.gz", "trace.txt")
+    trp = spine._find(d, *spine.TRACE_FILES)
     m = spine.manifest(path)
     if not trp:
         wins = spine._windows(path)
@@ -38,7 +38,7 @@ def investigate(path: str) -> dict:
     try:
         L = spine._trace_lines(trp)
         kev.parse(L[:10])
-    except (OSError, EOFError) as e:
+    except (OSError, EOFError, ValueError) as e:            # ValueError: kevbin.KevError, a .kev it cannot read
         return {"run_id": m["run_id"], "provenance_class": m["provenance_class"], "verdict": "INCONCLUSIVE", "misses": [], "reason": f"trace unreadable: {e}"}
     evs, chk = kev.load_ledger(evp) if evp else (None, None)
     res = kev.analyze(L, evs, chk, kev.read_names(pids) if (pids := spine._find(d, "pids.txt")) else {})

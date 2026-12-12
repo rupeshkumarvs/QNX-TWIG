@@ -22,7 +22,7 @@ from .sim import FakeTwigctl, SimTwigd
 from .target import Spec, Target
 from .workflow import classify
 
-HERE = os.path.join(os.path.dirname(__file__), "..", "evals")
+HERE = os.path.join(os.path.dirname(__file__), "data", "evals")
 
 
 def load(name: str) -> dict:
@@ -190,7 +190,7 @@ def regressions(store, suite: str) -> list[dict]:
 
 def capture(S, rid: str, path: str | None = None) -> dict:
     """Failure-to-test: freeze a failed run's intent, failing steps and errors as
-    a regression case (expected: the run succeeds) for host/evals/regressions.json."""
+    a regression case (expected: the run succeeds) for host/twig/data/evals/regressions.json."""
     r = S.engine.run(rid)
     if r["state"] != "failed":
         raise ValueError(f"run {rid} is {r['state']}, not failed")

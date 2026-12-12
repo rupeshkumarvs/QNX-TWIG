@@ -96,12 +96,24 @@ python3 -m twig bench run T --target root@<qnx-ip> --arch x86_64
 `$QNX_TARGET/<arch>/{usr/sbin,usr/bin,sbin,bin}` when the SDP has them (an
 image made with `mkqnximage` may not); the script prefers the target's own.
 If the target has no `traceprinter`, `trace.kev` comes back and TwigBench
-tries a host `traceprinter` (`$QNX_HOST/usr/bin` or `PATH`). Then:
+tries a host `traceprinter` (`$QNX_HOST/usr/bin` or `PATH`). If there is
+none, nothing is lost: `twig why`, `ipc`, `investigate`, `deck` and the
+studio read `trace.kev` directly with `twig.kevbin`, a stdlib decoder of the
+binary format (`python3 -m twig kev print trace.kev -o trace.txt` writes the
+same text; `twig kev check trace.kev` reports lost buffers, cut or torn
+events, and exits 0/1/2). Then:
 
 ```bash
 D=../results/twigbench/qnx-<stamp>/T
 python3 -m twig why $D/trace.txt --events $D/events.jsonl --names $D/pids.txt --markdown
+python3 -m twig why $D/trace.kev --names $D/pids.txt --perfetto why.json   # open why.json in ui.perfetto.dev
 ```
+
+`--perfetto` writes the same analysis as a timeline: one track per CPU with the
+thread that ran, the missed cycle as a slice carrying its cause and ledger
+line, the rollback markers, and any lost buffers. On the committed T capture
+the slice sits over twigload (prio 60) for 3.02 ms of the 4.31 ms cycle,
+the figure the text report gives.
 
 By hand on the target (what the script runs):
 
@@ -113,7 +125,15 @@ traceprinter -n -f /tmp/trace.kev -o /tmp/trace.txt
 ```
 
 Open `trace.kev` in the Momentics IDE System Profiler as an independent check
-of what `twig why` reports.
+of what `twig why` reports. Without Momentics, add `--chrome-trace timeline.json`
+and open the file in [ui.perfetto.dev](https://ui.perfetto.dev) or
+`chrome://tracing`: one track per CPU with every running segment (pid, tid and
+priority in each slice), one interrupt track per CPU, the twig markers, and per
+explained miss a span over exactly the window the attribution examined, named
+by its cause. Times are microseconds from the first event, converted with the
+trace's own `TRACE_CYCLES_PER_SEC`; a trace without that header has no time
+base, so the file is not written and the command exits 2. For the committed
+QEMU trace of scenario T the export is about 16,000 events (2.3 MB).
 
 ## Verified, and not verified
 
@@ -122,8 +142,11 @@ of what `twig why` reports.
 | Target builds `-Werror` with gcc and clang, and with ASan/UBSan, on linux-sim; `make check` passes, including the marker strings | **verified on host** |
 | QNX branch of the C code (`TraceEvent`, `<sys/trace.h>`, user code range) | **built with `qcc`** (SDP 8.0.6, x86_64) without errors; the markers are in the real trace, so `TWIG_HAVE_KTRACE` was 1 and codes 410–412 are in the user range |
 | Parser and attribution | tested on synthetic fixtures (`host/tests/test_kev.py`) **and on the real QNX trace** of scenario T, which pins the real line format |
+| Trace Event Format export (`--chrome-trace`) | tested on the synthetic fixture and on the committed QNX trace (one miss span per explained miss, same causes as the committed `why.json`); **not yet opened in the Perfetto UI from here** (no browser session on that site), only checked as JSON against the format's required fields |
 | Scenario T on linux-sim | runs; **INCONCLUSIVE** by design |
 | Scenario T on QNX 8.0 (x86_64 VM) | **PASS** after the parser fix (as run: FAIL, no markers recognised); attribution confirmed by an independent count |
+| `.kev` binary reader (`twig.kevbin`) | **checked against QNX's own `traceprinter` 1.02** on the committed T capture: all 83,069 events decode to the same time, CPU, class and event (same 83,474 lines, so line references carry over); `twig why` and `ipc` give identical results from either file (`host/tests/test_kevbin.py`) |
+| Lost-buffer detection | buffer sequence gaps per CPU, from the `.kev` or from the text; a missed cycle that overlaps a gap is reported **undetermined**, never explained. Tested on synthetic traces only (the T capture has no gap) |
 | Scenario T on aarch64le, or on hardware | **not done** |
 
 What the QNX run settled:
@@ -144,7 +167,10 @@ What the QNX run settled:
 Still open:
 - whether linear mode drops events with the default 64 buffers on a busier
   target (this run's trace covered the whole missed cycle);
-- whether a host `traceprinter` exists in the SDP (the target's was used);
+- whether a host `traceprinter` exists in the SDP (the target's was used;
+  no longer needed, since `trace.kev` is read directly);
+- `.kev` from other QNX releases, big-endian targets or trace format minor
+  versions other than 2.01: refused (exit 2), not guessed;
 - attribution of a loop that migrates between CPUs (T pins it to CPU 0), and
   of misses caused by IPC blocking rather than preemption, on real traces.
 

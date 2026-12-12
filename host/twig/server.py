@@ -10,15 +10,19 @@ mutating endpoint re-checks the caller's permission server-side; the UI only
 hides what the server would refuse anyway."""
 from __future__ import annotations
 
-import json
+import math
 import os
 import re
+import secrets
+import select
+import socket
+import ssl
 import threading
 import time
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 
-from . import cast
+from . import cast, websec
 from .store import dumps
 
 WEB = os.path.join(os.path.dirname(__file__), "web")
@@ -66,10 +70,36 @@ def modules() -> dict:
     ]}
 
 
+# Journal events only an admin sees: server faults (their detail) and sign-in lockouts (client addresses).
+ADMIN_EVENTS = {"api_error", "auth_lockout"}
+GRAPH_DEPTH_MAX = 6          # /api/graph?depth= is clamped to 0..this
+
+
 class Api:
     def __init__(self, sys):
         self.sys = sys
         self.presence: dict[str, float] = {}
+        self.streams: dict[str, list[threading.Event]] = {}
+        self._streams_lock = threading.Lock()
+
+    def stream_open(self, principal: str, cap: int) -> threading.Event:
+        """Register a live event stream. Each holds a connection slot, so a principal keeps at most `cap`: the newest
+        wins, and the oldest is told to end (a reloaded page must not be refused because of the tab it replaced)."""
+        stop = threading.Event()
+        with self._streams_lock:
+            live = self.streams.setdefault(principal, [])
+            live.append(stop)
+            while len(live) > cap:
+                live.pop(0).set()
+        return stop
+
+    def stream_closed(self, principal: str, stop: threading.Event) -> None:
+        with self._streams_lock:
+            live = self.streams.get(principal, [])
+            if stop in live:
+                live.remove(stop)
+            if not live:
+                self.streams.pop(principal, None)
 
     def visible(self, user, run) -> bool:
         return run["scope"] in user["scopes"]
@@ -123,15 +153,23 @@ class Api:
                     return 403, {"error": "not in your scopes"}
                 return 200, {"run": {k: v for k, v in r.items() if k != "slots"}, "view": S.ui.compose(r["id"])}
             if path == "/api/graph":
+                try:                         # a walk's cost grows with its depth: keep it small
+                    depth = min(max(int(query.get("depth", 2)), 0), GRAPH_DEPTH_MAX)
+                except ValueError:
+                    return 400, {"error": "depth must be a number"}
                 ent = query.get("entity")
                 if ent and not ent.count(":"):
                     hit = S.kg.resolve(ent)
                     ent = hit["id"] if hit else None
-                return 200, S.kg.graph(ent, int(query.get("depth", 2)), user["scopes"])
+                return 200, S.kg.graph(ent, depth, user["scopes"])
             if path == "/api/metrics":
                 return 200, S.metrics()
             if path == "/api/journal":
-                ev = S.journal.since(int(query.get("after", 0)), query.get("run"), 300)
+                try:
+                    after = int(query.get("after", 0))
+                except ValueError:
+                    return 400, {"error": "after must be a number"}
+                ev = S.journal.since(after, query.get("run"), 300)
                 return 200, [e for e in ev if self._ev_visible(user, e)]
             if path == "/api/cast":
                 # who did what, from the journal; ?run=ID gives that run's handoffs in order (a replay)
@@ -167,6 +205,12 @@ class Api:
                              if self.visible(user, E.run(a["run_id"]))]
             m2 = re.fullmatch(r"/api/traces/(\w+)", path)
             if m2:
+                # a trace is as visible as the run it belongs to; one that belongs to no run, to admins only
+                owner = S.store.one("SELECT scope FROM runs WHERE trace_id=?", (m2.group(1),))
+                if owner and owner["scope"] not in user["scopes"]:
+                    return 403, {"error": "not in your scopes"}
+                if not owner and not (can("admin") and S.telemetry.spans(m2.group(1))):
+                    return 404, {"error": "no such trace"}
                 return 200, S.telemetry.otlp(m2.group(1))
             if path == "/api/evals":
                 return 200, S.store.q("SELECT suite, variant, t, SUM(ok) passed, COUNT(*) n FROM evals "
@@ -193,7 +237,7 @@ class Api:
             if m2:
                 if not can("approve"):
                     return 403, {"error": "your role cannot approve"}
-                try:
+                try:                         # the engine checks the run's scope against the approver's
                     r = E.approve(m2.group(1), user, body.get("decision") == "approve", scrub(str(body.get("reason", ""))))
                 except KeyError:
                     return 404, {"error": "no such approval"}
@@ -205,10 +249,20 @@ class Api:
             if m and m.group(2) == "/cancel":
                 if not can("cancel"):
                     return 403, {"error": "your role cannot cancel"}
-                return 200, {"state": E.cancel(m.group(1), user)["state"]}
+                try:
+                    return 200, {"state": E.cancel(m.group(1), user)["state"]}
+                except KeyError:
+                    return 404, {"error": "no such run"}
+                except PermissionError as e:
+                    return 403, {"error": str(e)}
             if m and m.group(2) == "/comments":
                 if not can("comment"):
                     return 403, {"error": "your role cannot comment"}
+                owner = S.store.one("SELECT scope FROM runs WHERE id=?", (m.group(1),))
+                if not owner:
+                    return 404, {"error": "no such run"}
+                if owner["scope"] not in user["scopes"]:
+                    return 403, {"error": "not in your scopes"}
                 text = scrub(str(body.get("text", "")).strip())[:4000]
                 if not text:
                     return 400, {"error": "empty comment"}
@@ -398,6 +452,8 @@ class Api:
             return 404, {"error": f"not found: {e.args[0] if e.args else e}"}
 
     def _ev_visible(self, user, e, cache: dict | None = None) -> bool:
+        if e.get("ev") in ADMIN_EVENTS and "admin" not in user.get("perms", ()):
+            return False
         if not e.get("run"):
             return True
         rid = e["run"]
@@ -436,47 +492,78 @@ def _share_opts(body: dict, geo=None) -> dict:
             "location": loc}
 
 
-def make_handler(api: Api):
+def make_handler(api: Api, cfg: websec.Config | None = None):
+    cfg = cfg or websec.Config.build("127.0.0.1")
+
     class H(BaseHTTPRequestHandler):
-        server_version = "twig/0.4"
+        server_version = "twig"           # no version numbers for a scanner to match
+        sys_version = ""
+
+        def version_string(self):
+            return self.server_version   # http.server would add " " + sys_version: "twig " with a trailing space
+        timeout = cfg.read_timeout_s      # each socket read; the whole request also has cfg.deadline_s
 
         def log_message(self, fmt, *a):
             if os.environ.get("TWIG_HTTP_LOG"):
                 super().log_message(fmt, *a)
 
-        def _user(self, query):
-            h = self.headers.get("Authorization", "")
-            return api.sys.identity.user(h[7:] if h.startswith("Bearer ") else None)
+        def _addr(self) -> str:
+            return websec.client_addr(self.client_address[0], self.headers.get("X-Forwarded-For"), cfg.trusted_proxies)
 
-        def _send(self, code, obj, ctype="application/json"):
+        def _user(self):
+            """The signed-in user, or None. A credential from an address that is locked out is refused unread."""
+            h = self.headers.get("Authorization")
+            if h is None:
+                return None
+            addr = self._addr()
+            left = cfg.lockout.remaining(addr)
+            if left:
+                raise websec.Refused(429, f"too many failed sign-ins from this address; retry in {math.ceil(left)} s", left)
+            u = api.sys.identity.user(h[7:]) if h.startswith("Bearer ") and len(h) < 512 else None
+            if u is None:
+                self._failed(addr)
+            return u
+
+        def _failed(self, addr: str) -> None:
+            secs = cfg.lockout.fail(addr)
+            if secs:
+                api.sys.journal.append("auth_lockout", addr=addr, seconds=round(secs))
+
+        def _send(self, code, obj, ctype="application/json", extra=()):
             data = obj if isinstance(obj, bytes) else dumps(obj).encode()
-            self.send_response(code)
-            self.send_header("Content-Type", ctype)
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; "
-                             "script-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'self'; "
-                             "base-uri 'none'; form-action 'self'")
-            self.send_header("Referrer-Policy", "no-referrer")
-            self.end_headers()
-            self.wfile.write(data)
+            try:
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                for k, v in (*websec.headers(cfg.tls), *extra):
+                    self.send_header(k, v)
+                self.end_headers()
+                self.wfile.write(data)
+            except OSError:          # the client left (or its deadline passed) while we answered
+                self.close_connection = True
+
+        def send_error(self, code, message=None, explain=None):
+            """http.server's own refusals (a bad request line, oversized headers, an unknown method) as JSON with the
+            same headers as everything else, and never echoing what the client sent."""
+            self.close_connection = True
+            if code == 501:
+                code = 405
+            self._send(code, {"error": websec.phrase(code)}, extra=(("Allow", "GET, POST"),) if code == 405 else ())
 
         def _route(self, method):
+            if not websec.host_ok(self.headers.get("Host"), cfg.allowed):
+                return self._send(421, {"error": "unexpected Host header; if this name is yours, add it to "
+                                                 "TWIG_ALLOWED_HOSTS"})
             u = urllib.parse.urlparse(self.path)
             query = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
             if method == "GET" and not u.path.startswith("/api/"):
                 if u.path in MOVED:
-                    self.send_response(301)
-                    self.send_header("Location", MOVED[u.path])
-                    self.send_header("Content-Length", "0")
-                    self.end_headers()
-                    return None
+                    return self._send(301, b"", "text/plain", extra=(("Location", MOVED[u.path]),))
                 name = PAGES.get(u.path) or u.path.lstrip("/")
                 if u.path not in PAGES and not re.fullmatch(r"[a-z0-9_.-]+\.(js|css)", name):
                     return self._send(404, {"error": "not found"})
                 p = os.path.join(WEB, name)
-                if not os.path.exists(p):
+                if not os.path.isfile(p):
                     return self._send(404, {"error": "not found"})
                 ctype = {"html": "text/html", "js": "text/javascript", "css": "text/css"}[name.rsplit(".", 1)[1]]
                 with open(p, "rb") as f:
@@ -484,62 +571,103 @@ def make_handler(api: Api):
             if u.path == "/api/stream":
                 return self._stream(query)
             body = {}
-            if method == "POST":
-                n = int(self.headers.get("Content-Length") or 0)
-                # Capsule imports may be up to capsule.MAX_BYTES (as JSON text, escaped); all else 64 KiB.
-                limit = 3 * 1024 * 1024 if u.path == "/api/exchange/import" else 9 * 1024 * 1024 if u.path == "/api/voice/turn" else 65536
-                if n > limit:
-                    return self._send(413, {"error": "body too large"})
-                try:
-                    body = json.loads(self.rfile.read(n) or b"{}")
-                except ValueError:
-                    return self._send(400, {"error": "invalid JSON"})
-                if not isinstance(body, dict):
-                    return self._send(400, {"error": "the request body must be a JSON object"})
             try:
-                code, obj = api.handle(method, u.path, query, body, self._user(query))
+                if method == "POST":
+                    # Capsule imports may be up to capsule.MAX_BYTES (as JSON text, escaped); voice audio 9 MiB; all else 64 KiB.
+                    limit = 3 * 1024 * 1024 if u.path == "/api/exchange/import" else 9 * 1024 * 1024 if u.path == "/api/voice/turn" else 65536
+                    n = websec.body_length(self.headers, limit)
+                    body = websec.parse_json(self.rfile.read(n) if n else b"")
+                user = self._user()
+            except websec.Refused as e:
+                self.close_connection = True
+                return self._send(e.code, {"error": e.msg}, extra=(("Retry-After", str(math.ceil(e.retry))),) if e.retry else ())
+            try:
+                code, obj = api.handle(method, u.path, query, body, user)
             except KeyError as e:
                 code, obj = 404, {"error": f"not found: {e.args[0] if e.args else e}"}
-            except Exception as e:  # noqa: BLE001 - report, never crash the server
-                api.sys.journal.append("api_error", path=u.path, error=f"{type(e).__name__}: {e}")
-                code, obj = 500, {"error": f"{type(e).__name__}: {e}"}
+            except Exception as e:  # noqa: BLE001 - report, never crash the server, never tell the client the detail
+                incident = secrets.token_hex(6)
+                api.sys.journal.append("api_error", path=u.path[:200], incident=incident,
+                                       error=f"{type(e).__name__}: {e}"[:500])
+                code, obj = 500, {"error": "internal error; it was journaled", "incident": incident}
             self._send(code, obj)
 
         def _stream(self, query):
+            addr = self._addr()
+            left = cfg.lockout.remaining(addr)
+            if left:
+                return self._send(429, {"error": "too many failed sign-ins from this address"},
+                                  extra=(("Retry-After", str(math.ceil(left))),))
             user = api.sys.identity.redeem_ticket(query.get("ticket"))
             if not user:
+                if query.get("ticket"):
+                    self._failed(addr)
                 return self._send(401, {"error": "a fresh ticket from POST /api/stream-ticket is required"})
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            after = int(query.get("after") or (api.sys.store.one("SELECT MAX(seq) m FROM journal")["m"] or 0))
             try:
-                while True:
+                after = int(query.get("after") or (api.sys.store.one("SELECT MAX(seq) m FROM journal")["m"] or 0))
+            except ValueError:
+                return self._send(400, {"error": "after must be a number"})
+            stop = api.stream_open(user["id"], cfg.streams_per_user)
+            self.server.reaper.done(self.connection)     # a live stream may outlast the request deadline; reads still time out
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                for k, v in websec.headers(cfg.tls):
+                    self.send_header(k, v)
+                self.end_headers()
+                opened, ping = time.time(), time.monotonic()
+                while not stop.is_set():
                     api.presence[user["name"]] = time.time()
-                    api.sys.journal.wait(after, 10)
+                    api.sys.journal.wait(after, 1)
                     evs = api.sys.journal.since(after, None, 200)
                     for e in evs:
                         after = e["seq"]
                         if api._ev_visible(user, e):
                             self.wfile.write(f"id: {e['seq']}\ndata: {dumps(e)}\n\n".encode())
-                    if not evs:
+                    if not evs and time.monotonic() - ping >= 10:
                         self.wfile.write(b": keep-alive\n\n")
+                        ping = time.monotonic()
                     self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError):
+                    # a closed tab, a disabled user or a rotated token ends the stream within about a second
+                    if self._client_gone() or not api.sys.identity.session_valid(user["id"], opened):
+                        return
+            except OSError:          # the client left, or stopped reading for longer than the socket timeout
                 return
+            finally:
+                api.stream_closed(user["id"], stop)
+
+        def _client_gone(self) -> bool:
+            """A plain-socket client that hung up reads as end-of-file without blocking. (Under TLS the next write finds out.)"""
+            if isinstance(self.connection, ssl.SSLSocket):
+                return False
+            try:
+                readable, _, _ = select.select([self.connection], [], [], 0)
+                return bool(readable) and socket.socket.recv(self.connection, 1, socket.MSG_PEEK) == b""
+            except (OSError, ValueError):
+                return True
 
         def do_GET(self):
             self._route("GET")
 
         def do_POST(self):
             self._route("POST")
+
+        def _not_allowed(self):
+            self.close_connection = True
+            self._send(405, {"error": "method not allowed"}, extra=(("Allow", "GET, POST"),))
+
+        do_HEAD = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_TRACE = do_CONNECT = _not_allowed
     return H
 
 
-def serve(sys, host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
+def serve(sys, host: str = "127.0.0.1", port: int = 8765, *, tls: tuple[str, str] | None = None,
+          deadline_s: float | None = None, max_conns: int | None = None, allowed_hosts: str | None = None,
+          lockout: websec.Lockout | None = None, streams_per_user: int | None = None) -> websec.Server:
+    """Start the console in a background thread. The keyword arguments override the TWIG_* environment
+    (twig/websec.py); `tls` is (certificate file, private key file)."""
+    cfg = websec.Config.build(host, tls=tls, deadline_s=deadline_s, max_conns=max_conns,
+                              allowed_hosts_extra=allowed_hosts, lockout=lockout, streams_per_user=streams_per_user)
     sys.engine.start_worker()
-    httpd = ThreadingHTTPServer((host, port), make_handler(Api(sys)))
-    httpd.daemon_threads = True
+    httpd = websec.Server((host, port), make_handler(Api(sys), cfg), cfg)
     threading.Thread(target=httpd.serve_forever, daemon=True, name="twig-http").start()
     return httpd

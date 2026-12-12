@@ -28,10 +28,16 @@ verified only in the Linux simulation build unless stated otherwise.
 their assets, `/api/health` (whether the server is up, the kill switch, a
 count of targets; device names need a token) and `/api/procedures` (step
 ids, agents, skills and gates of each procedure; never arguments, device
-names or request text). Pages carry `frame-ancestors 'none'`, `base-uri
-'none'`, `form-action 'self'` and `Referrer-Policy: no-referrer`. The
-console page itself is static: hiding it from someone without a token is a
-convenience, the API's token check is the boundary.
+names or request text). Every response, error pages included, carries the
+same headers (`websec.headers`): CSP `default-src 'self'` with no inline
+script, `frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN` (the console
+frames its own Flight Deck; no other site can frame either), `base-uri
+'none'`, `form-action 'self'`, `Referrer-Policy: no-referrer`, COOP and CORP
+`same-origin`, a Permissions-Policy that allows only the microphone and only
+to this origin, `no-store`, and HSTS when served over TLS. The `Server`
+header says `twig`, with no versions. The console page itself is static:
+hiding it from someone without a token is a convenience, the API's token
+check is the boundary.
 
 **The target is the final authority.** Every request, whoever sends it
 (a person, a script or an AI planner), passes twigd's admission control:
@@ -52,6 +58,7 @@ Nothing on the host can bypass this.
 | Latch | A rolled-back value is refused until an operator runs `clear`. Agents can never call `target.clear` (`never_agents`). | **FIXED BUT NOT TARGET-VERIFIED** (scenario H) |
 | Forged telemetry pulses | Accepted only from the registered client's `scoid` for its slot. Others are counted and logged once per tick. | **FIXED BUT NOT TARGET-VERIFIED** (scenario G) |
 | Log injection | Client-supplied strings are escaped before they enter the ledger | **FIXED BUT NOT TARGET-VERIFIED** |
+| Malformed messages | A message shorter than its own header is refused with `EBADMSG`. Each client-supplied name is checked against the size of its own field. An experiment id is copied with a bound before it is compared or logged. These are the three bugs fuzzing found | **FIXED BUT NOT TARGET-VERIFIED** (fuzzed on linux-sim, [`evidence/sim/fuzz-twigd/`](evidence/sim/fuzz-twigd/)) |
 | Evidence integrity | SHA-256 hash chain with per-line `seq`; heads anchored by the host (see below) | **FIXED BUT NOT TARGET-VERIFIED** |
 | Supervisor loss | A client falls back to its declared defaults when twigd dies or hangs | **FIXED BUT NOT TARGET-VERIFIED** (scenarios F, F2) |
 | Shared memory | `/twig` is created 0644 (read-only to clients); per-client rings 0660 | written; not audited against QNX shm permission semantics |
@@ -74,9 +81,29 @@ Nothing on the host can bypass this.
 | Redaction | Secrets redacted from tool outputs; PII scrubbed from human comments | **FIXED AND VERIFIED ON HOST** |
 | Kill switch | `twig kill on` denies every tool call | **FIXED AND VERIFIED ON HOST** |
 | Journal | Hash-chained; also records every target ledger anchor | **FIXED AND VERIFIED ON HOST** |
-| Web headers | CSP `default-src 'self'`, `nosniff`, `no-store`, 64 KiB body limit, static path allow-list | **FIXED AND VERIFIED ON HOST** |
-| TLS | None. The server binds `127.0.0.1` by default. For remote access, put it behind a TLS-terminating reverse proxy (or an SSH tunnel), and do not bind it to a public interface. | **NOT IMPLEMENTED** |
+| Web headers | as listed above, on every response; 64 KiB body limit, static path allow-list | **FIXED AND VERIFIED ON HOST** |
+| Request framing | One `Content-Length` of ASCII digits within the route's limit. `Transfer-Encoding`, duplicate or negative lengths, bodies over the limit, JSON nested past the parser's depth limit, and methods other than GET/POST are refused (400, 411, 413, 405) before any handler runs | **FIXED AND VERIFIED ON HOST** (attack suite) |
+| Slow and greedy clients | Each connection gets `TWIG_HTTP_DEADLINE_S` (30 s) for its whole request, enforced by one reaper thread, and each read times out. At most `TWIG_HTTP_MAX_CONNS` (64) connections are served at once; the next is answered 503 and closed. The listen backlog is 128 | **FIXED AND VERIFIED ON HOST** (attack suite: slowloris, connection flood) |
+| DNS rebinding | The `Host` header must be an IP literal, `localhost`, this machine's name, or a name in `TWIG_ALLOWED_HOSTS`; anything else is refused before routing | **FIXED AND VERIFIED ON HOST** (attack suite) |
+| Token guessing | `TWIG_AUTH_FAIL_LIMIT` (10) bad tokens or stream tickets from one address within 60 s lock that address out for 30 s, doubling to 15 min. While it is locked, no credential from it is even looked up. `X-Forwarded-For` counts only from addresses in `TWIG_TRUSTED_PROXIES`. Lockouts are journaled for admins | **FIXED AND VERIFIED ON HOST** (attack suite: brute force, header spoofing, no lockout of other users) |
+| Token lifetime | `twig user add/rotate NAME --ttl-days N` sets an expiry; `twig user rotate` stops the old token at once, and so do live streams opened with it; `twig user disable` stops a person's sign-ins and streams | **FIXED AND VERIFIED ON HOST** |
+| Scope checks | A run, its traces, comments, cancel and approvals are open only within the user's scopes. Reading or acting on another scope's run is refused with 403; an unknown run or trace is a 404. Under four-eyes, no one approves their own request | **FIXED AND VERIFIED ON HOST** (attack suite: IDOR, self-approval) |
+| Resource limits | `/api/graph` walks at most 6 hops; a malformed number in a query is a 400, never a server error | **FIXED AND VERIFIED ON HOST** (attack suite: graph-depth CPU) |
+| Server errors | A 500 names an incident id; the exception stays in the journal (`api_error`), never in the response | **FIXED AND VERIFIED ON HOST** |
+| Files at rest | `twig.db` (and its `-wal`/`-shm`) and backups are created 0600 in a 0700 directory | **FIXED AND VERIFIED ON HOST** |
+| TLS | Native: `twig serve --tls-cert CERT --tls-key KEY` (or `TWIG_TLS_CERT`/`TWIG_TLS_KEY`). TLS 1.2 or 1.3 with forward-secret AEAD suites only, so CBC, TLS 1.0 and 1.1 are refused. The server will not start with a key file that others can read. Without TLS it binds `127.0.0.1` by default; for remote access use TLS, or a TLS-terminating proxy on this machine | **FIXED AND VERIFIED ON HOST** (attack suite: downgrade, weak ciphers, key permissions) |
 | Standalone `twig mcp --allow-writes` | Calls twigctl directly. twigd admission applies, but there is no host approval step. Prefer system mode (`TWIG_TARGET` set, through the gateway). | **NOT IMPLEMENTED** (documented duplication, H8) |
+
+## How the controls are checked
+
+| Check | What it does | Where |
+|---|---|---|
+| Attack suite | `python3 scripts/attack.py` starts a real `twig serve` and attacks it over sockets and HTTP(S) the way an intruder on the network would, in 47 attacks across 9 categories. The latest run: **47 DEFENDED, 0 VULNERABLE, 0 NOT RUN**. A test runs it on every push | [`docs/evidence/host/security/`](evidence/host/security/), `host/tests/test_attack.py` |
+| Posture check | `twig secaudit [--host H] [--tls-cert C --tls-key K]` checks an installation's own settings: file permissions, the journal's hash chain, admins, token ages and expiry, four-eyes, approvals, lockout, TLS, and network exposure. Each finding comes with the command that fixes it. Exit 0 no finding, 1 finding, 2 inconclusive | `host/twig/secaudit.py`, `host/tests/test_secaudit.py` |
+| Fuzzing twigd | libFuzzer with ASan and UBSan on twigd's message dispatcher; 3,208,276 executions, 0 crashes, after three memory-safety bugs were found and fixed (linux-sim) | [`docs/evidence/sim/fuzz-twigd/`](evidence/sim/fuzz-twigd/), `target/fuzz/` |
+
+Passing these shows that these attacks failed against this code, today. It does
+not make the software unbreakable, and none of it has run on QNX.
 
 ## Independent anchoring of the target ledger
 

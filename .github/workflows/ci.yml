@@ -24,6 +24,33 @@ jobs:
         run: |
           make -C target PLATFORM=linux-sim SAN=1 OUT=build/linux-sim-san -j"$(nproc)"
           make -C target PLATFORM=linux-sim SAN=1 OUT=build/linux-sim-san check
+      - name: hostile-client fuzzing of twigd message handlers (ASan/UBSan)
+        if: matrix.cc == 'gcc'
+        run: |
+          # hostile-client fuzzing of twigd's message handlers, under ASan/UBSan
+          bash scripts/msg-fuzz.sh target/build/linux-sim-san 20000
+      - name: replay the committed fuzz corpus through twigd (ASan/UBSan, the three fixed bugs' reproducers included)
+        run: make -C target PLATFORM=linux-sim CC=${{ matrix.cc }} fuzz-replay
+
+  fuzz:
+    # libFuzzer on twigd's message dispatcher (target/fuzz/fuzz_twigd.c), ASan + UBSan, for one minute from the
+    # committed corpus. Any finding fails the job and its input is uploaded. linux-sim: not QNX.
+    # The recorded 15-minute campaign is docs/evidence/sim/fuzz-twigd.
+    runs-on: ubuntu-latest
+    needs: target-linux-sim
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update && sudo apt-get install -y clang-18 libclang-rt-18-dev
+      - run: make -C target PLATFORM=linux-sim fuzz FUZZ_CC=clang-18 FUZZ_SECONDS=60
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: fuzz-findings
+          path: |
+            target/crash-*
+            target/leak-*
+            target/timeout-*
+            target/oom-*
 
   guard:
     # repository guardrails: DOM sinks, same-origin assets, stdlib-only host core, no weights/secrets, AGENTS.md budget, fresh repo map
@@ -33,6 +60,27 @@ jobs:
       - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
       - run: python scripts/guard.py
+      # bug-shaped lint only (pyproject.toml [tool.ruff.lint]: syntax errors, undefined and unused names), pinned
+      - run: pip install ruff==0.16.9 && ruff check host
+
+  package:
+    # `pip install .` must give a working `twig` outside the checkout: the console assets, the
+    # knowledge notes and the eval suites ship in the wheel, and the CLI runs on committed evidence
+    runs-on: ubuntu-latest
+    needs: guard
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.10" }
+      - run: python -m venv /tmp/pv && /tmp/pv/bin/pip install .
+      - run: |
+          cd /tmp
+          R="$GITHUB_WORKSPACE"
+          /tmp/pv/bin/twig gate "$R/docs/evidence/qnx/demo-qnx-x86_64-qemu" --require-platform qnx --policy "$R/examples/twig-gate-policy.json" -q
+          /tmp/pv/bin/twig-analyze "$R/docs/evidence/sim/demo-linux-sim/events.jsonl" --markdown --plan-effect 10
+          T="$R/docs/evidence/qnx/twigbench-qnx-x86_64-qemu-T/T"
+          /tmp/pv/bin/twig why "$T/trace.txt.gz" --names "$T/pids.txt" --chrome-trace /tmp/timeline.json > /dev/null
+          /tmp/pv/bin/python -c "import twig, twig.kb, twig.evals, os; assert os.listdir(twig.kb.KB_DIR) and os.listdir(twig.evals.HERE)"
 
   host:
     runs-on: ubuntu-latest
@@ -41,12 +89,14 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
-      - run: make -C target PLATFORM=linux-sim -j"$(nproc)"
-      # includes the C/Python EVT cross-check and TwigBench scenario A on linux-sim
+      - run: make -C target PLATFORM=linux-sim -j"$(nproc)" all build/linux-sim/release_test build/linux-sim/msg_fuzz
+      # includes the C/Python EVT cross-check, the T15 release-timing test and TwigBench scenario A on linux-sim
       # ResourceWarning is an error: no leaked files, SQLite connections or sockets
       - run: pip install pytest && python -m pytest -q -W error::ResourceWarning -W error::pytest.PytestUnraisableExceptionWarning host/tests
       # the README's TWIG Exchange walkthrough, exactly as judges run it
       - run: scripts/exchange-demo.sh
+      # the host benchmark script still measures everything (briefly; CI runner figures are not recorded)
+      - run: python scripts/perf.py --quick --no-write > /dev/null
 
   twigbench-linux-sim:
     # Scenarios A-I on the simulation build. Timing on shared CI runners is

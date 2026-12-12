@@ -14,6 +14,7 @@
 #undef sched_curpriority
 
 #include <errno.h>
+#include <stdatomic.h>
 #include <poll.h>
 #include <pthread.h>
 #include <sched.h>
@@ -346,11 +347,18 @@ int MsgSendPulse(int coid, int priority, int code, int value)
 
 typedef struct { int coid, prio, code, value; } pulse_ev_t;
 
+/* The pulse description lives in a static ring, not on the heap: a
+ * struct sigevent is a plain value the caller owns (often on its stack), so
+ * nothing would ever free an allocation hung off it (LeakSanitizer found
+ * the one twigd made). timer_create() copies the description at once, so
+ * a slot is only reused after 64 further SIGEV_PULSE_INIT calls. */
 void qnxsim_sigev_pulse(struct sigevent *e, int coid, int prio, int code, int value)
 {
+    static pulse_ev_t ring[64];
+    static _Atomic unsigned next;
+    pulse_ev_t *p = &ring[atomic_fetch_add(&next, 1u) % 64u];
+    *p = (pulse_ev_t){ coid, prio, code, value };
     memset(e, 0, sizeof *e);
-    pulse_ev_t *p = malloc(sizeof *p);
-    if (p) *p = (pulse_ev_t){ coid, prio, code, value };
     e->sigev_notify = SIGEV_PULSE;
     e->sigev_value.sival_ptr = p;
 }

@@ -56,6 +56,8 @@ struct twig {
     uint32_t            gen;
     uint32_t            guard_misses;
     uint64_t            budget_ns;
+    uint64_t            deadline_ns;        /* from release; period if unset   */
+    uint64_t            release_ns;         /* this cycle's release, 0: unknown */
     uint32_t            window_cycles;
     uint64_t            cps;
     uint64_t            t0;
@@ -118,6 +120,13 @@ int twig_value_valid(const twig_decl_t *d, int64_t v)
     case TWIG_ENUM: return v >= 0 && v < d->nvariants;
     default:        return 0;
     }
+}
+
+unsigned twig_cycle_verdict(uint64_t exec_ns, uint64_t resp_ns, uint64_t budget_ns, uint64_t deadline_ns)
+{
+    unsigned v = exec_ns > budget_ns ? TWIG_OVER_BUDGET : 0u;
+    if (resp_ns != TWIG_RESP_UNKNOWN && resp_ns > deadline_ns) v |= TWIG_LATE;
+    return v;
 }
 
 static uint64_t cycles_to_ns(uint64_t cyc, uint64_t cps)
@@ -230,15 +239,15 @@ static void publish(twig_t *t, int code)
  * the miss path, by the loop thread itself, so the trace shows the loop as
  * the running thread when the marker is written. TraceEvent() does not block;
  * its result is ignored: with no tracelogger running nothing is recorded. */
-static void trace_miss(const twig_t *t, uint64_t ns)
+static void trace_miss(const twig_t *t, uint64_t ns, uint64_t bound_ns)
 {
 #if TWIG_HAVE_KTRACE
     char s[TWIG_TRACE_STR_MAX];
     snprintf(s, sizeof s, TWIG_TRACE_FMT_MISS, t->app, t->next_id, t->w.cycles, t->w.gen,
-             (unsigned long long)ns, (unsigned long long)t->budget_ns, current_priority());
+             (unsigned long long)ns, (unsigned long long)bound_ns, current_priority());
     (void)TraceEvent(_NTO_TRACE_INSERTUSRSTREVENT, TWIG_TRACE_MISS, s);
 #else
-    (void)t; (void)ns;
+    (void)t; (void)ns; (void)bound_ns;
 #endif
 }
 
@@ -264,17 +273,40 @@ int twig_cycle_begin(twig_t *t)
     return changed;
 }
 
+int twig_cycle_begin_at(twig_t *t, uint64_t release_ns)
+{
+    int changed = twig_cycle_begin(t);
+    uint64_t now = twig_now_ns();
+    t->release_ns = release_ns ? release_ns : 1u;   /* 0 is "unknown" */
+    uint64_t lat = now > t->release_ns ? now - t->release_ns : 0;
+    if (lat > t->w.rel_max_ns) t->w.rel_max_ns = lat;
+    return changed;
+}
+
 void twig_cycle_end(twig_t *t)
 {
     uint64_t ns = cycles_to_ns(ClockCycles() - t->t0, t->cps);
+    uint64_t resp = TWIG_RESP_UNKNOWN;
     twig_window_t *w = &t->w;
+    if (t->release_ns) {
+        uint64_t now = twig_now_ns();
+        resp = now > t->release_ns ? now - t->release_ns : 0;
+        t->release_ns = 0;
+        w->timed++;
+        if (resp > w->resp_max_ns) w->resp_max_ns = resp;
+    }
+    unsigned v = twig_cycle_verdict(ns, resp, t->budget_ns, t->deadline_ns);
     w->cycles++;
     w->sum_ns += ns;
     if (ns > w->max_ns) w->max_ns = ns;
     w->hist[twig_hist_bucket(ns)]++;
     t->since_change++;
-    if (ns > t->budget_ns) {
-        trace_miss(t, ns);
+    if (v & TWIG_LATE) w->late++;
+    if (v) {
+        /* A late cycle is explained over its whole response time, release
+         * to end, so the trace shows what delayed it before it began. */
+        if (v & TWIG_LATE) trace_miss(t, resp, t->deadline_ns);
+        else trace_miss(t, ns, t->budget_ns);
         if (w->misses++ == 0) w->first_miss_ns = twig_now_ns();
         if (t->guard_misses && w->misses >= t->guard_misses) {
             w->breach = 1;
@@ -320,7 +352,8 @@ static void *map_shm(const char *name, size_t size, int writable)
 twig_t *twig_open(const twig_app_t *app)
 {
     if (!app || !app->app || app->nflags > TWIG_MAX_APP_FLAGS ||
-        app->period_ns == 0 || app->budget_ns == 0 || app->window_cycles == 0) {
+        app->period_ns == 0 || app->budget_ns == 0 || app->window_cycles == 0 ||
+        (app->deadline_ns && (app->deadline_ns < app->budget_ns || app->deadline_ns > app->period_ns))) {
         errno = EINVAL;
         return NULL;
     }
@@ -374,6 +407,7 @@ twig_t *twig_open(const twig_app_t *app)
         t->defs[i] = t->values[i] = app->flags[i].def;
     }
     t->budget_ns = app->budget_ns;
+    t->deadline_ns = app->deadline_ns ? app->deadline_ns : app->period_ns;
     snprintf(t->app, sizeof t->app, "%s", app->app);
     t->window_cycles = app->window_cycles;
     t->cps = SYSPAGE_ENTRY(qtime)->cycles_per_sec;

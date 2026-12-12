@@ -9,3 +9,6 @@ rollout-audit.jsonl
 *.db-wal
 grant.key
 .claude/worktrees/
+/build/
+*.egg-info/
+/dist/

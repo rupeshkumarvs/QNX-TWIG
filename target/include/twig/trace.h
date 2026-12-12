@@ -62,7 +62,10 @@
 /* Emitted by the real-time thread itself, right after twig_cycle_end()
  * measured the overrun, so the trace's current thread on that CPU is the
  * loop. The missed cycle ran over [t - dur_ns, t] (t = this event's time,
- * both from ClockCycles()). win = the telemetry window id this cycle belongs
+ * both from ClockCycles()). For a cycle that was late (twig_cycle_begin_at:
+ * it ended after release + deadline), dur_ns is its response time from the
+ * release and budget_ns is the deadline, so [t - dur_ns, t] also covers
+ * whatever delayed the cycle's start. win = the telemetry window id this cycle belongs
  * to (the ledger "window" event with the same app and id); cyc = cycle index
  * in that window, 1-based; prio = the loop's scheduling priority. */
 #define TWIG_TRACE_FMT_MISS \

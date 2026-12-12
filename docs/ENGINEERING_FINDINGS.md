@@ -44,7 +44,9 @@ show QNX timing or QNX kernel behaviour.
 | Reproduce | `cd host && python3 -m twig.evt_study --runs 200 --jobs 8 --no-predictive --miss-budget 1000000000`: `heavy_tail` has 196/200 runs with real misses but only 35/200 rollbacks, all in the warm-up window. With the budget (default 3): 168/400 rollbacks deterministic-only, 206/400 with both layers. |
 | Fix | Sliding miss budget: ≥ `miss_budget` (default 3) misses within the last 64 windows of a non-default configuration rolls back (`mode: "budget"`). Configurable at run time: `twigctl config miss_budget N`. |
 | Test | Scenario **E** (heavy-tail stress) rolls back by the budget layer; study `heavy_tail` row. |
-| Status | **PARTIALLY FIXED**: deterministic coverage now exists, but within 300 windows only 206/400 heavy-tail runs (51.5 %, CI 46.6–56.4 %) are rolled back. The rest keep missing rarely, inside the budget. See STATISTICAL_VALIDATION.md. Target-verified: no. |
+| Fix 2 | A miss-rate test in the deterministic core (`twigd/guard.c`, layer `rate`): a Bernoulli CUSUM on "this window had a miss" against the allowed rate `miss_rate_ppm` (default 1000) vs 10× that, alarm at `rate_h_milli`/1000 (4.5). It sees misses spaced too far apart for any fixed count over 64 windows. |
+| Test 2 | `guard_test.c` golden cases (three misses 100 windows apart trip `rate`, never below 0, reset on a new generation, safe configuration exempt); C/Python cross-check bit for bit on 3,000 windows (`test_guard_c.py`); the committed studies re-run. |
+| Status | **MOSTLY FIXED**: heavy-tail runs rolled back within 300 windows rose from 206/400 (51.5 %) to 311/400 (77.8 %, CI 73.4–81.6 %), and from 168 to 283 with the predictive layer off, with no new rollback of the safe, borderline-safe or dependent variants. The rest is a data limit (about 3.6 windows with a miss per run). The test's false-rollback horizon at the allowed rate is 28,700 windows (STATISTICAL_VALIDATION.md). Simulation only; target-verified: no. |
 
 ### T3 No protection while a new configuration warms up
 
@@ -175,7 +177,9 @@ show QNX timing or QNX kernel behaviour.
 |---|---|
 | Severity | Medium (coverage gap) |
 | Root cause | libtwig times *execution* (`twig_cycle_begin` to `twig_cycle_end`). Interference that delays the *release* of a cycle (preemption before `begin`) is not counted as a miss. Scenario D shows this: strong interference produced only 1–2 misses. |
-| Status | **NOT IMPLEMENTED**. Proposed: record `begin − expected release` per cycle and add it to the window. |
+| Fix | `twig_cycle_begin_at(t, release_ns)` takes the instant the cycle was due (for a `clock_nanosleep(TIMER_ABSTIME)` loop, the time it slept until). `twig_cycle_end()` then judges the cycle with `twig_cycle_verdict()`: a miss if execution > budget **or** response (end − release) > deadline (`twig_app_t.deadline_ns`, default the period; `twig_open()` rejects a deadline outside [budget, period]). Windows carry `timed`, `late`, `rel_max_ns`, `resp_max_ns` (`TWIG_PROTO` 3), twigd logs them and rejects inconsistent counts. Late cycles flow into every guardrail layer as ordinary misses, and their kernel-trace marker spans release to end so `twig why` sees what delayed the start. Release timing is opt-in per application: `ecu_thermal -D us` uses it and scenario D gives it a 4 ms actuator deadline; `sensorfuse` and the other scenarios keep judging execution only, because on a Linux host without real-time scheduling wake-up latency alone reached 8.8 ms in the evidence demo (9 late cycles in 4,354 windows) and tripped a CI guardrail that is not about the code under test. |
+| Test | `unit_test.c` (verdict boundaries); `host/tests/test_release_c.py` (real twigd, a cycle released 9 ms earlier with a 4 ms deadline is a miss while its execution fits the budget); scenario D reports release timing in its evidence text (its verdict criteria are unchanged, so ledgers recorded before protocol 3 judge as before). |
+| Status | **FIXED** on linux-sim. Target-verified: no (no QNX SDP here). |
 
 ### T16 A rollback also resets and latches operator-set knobs
 
@@ -184,6 +188,42 @@ show QNX timing or QNX kernel behaviour.
 | Severity | Low (design behaviour, surprising) |
 | Root cause | A rollback moves every non-default flag of the breaching client to its safe value and latches the bad values. An operator's unrelated tuning is reverted too. |
 | Status | **NOT IMPLEMENTED** (documented; safe by construction; a per-flag attribution would need causal evidence the guardrail does not have) |
+
+### T17 A message shorter than its header was dispatched on stale data
+
+| | |
+|---|---|
+| Severity | High (memory safety; the sender chose what twigd read) |
+| Root cause | twigd's dispatcher switched on `hdr.type` without checking that the message was at least as long as its header. MsgReceive writes only the bytes that were sent, so the rest of the type field, and the whole body, still held the previous message. |
+| Found by | libFuzzer with AddressSanitizer (the harness poisons the bytes after each message), 6 executions into the first run |
+| Fix | `dispatch()` answers `EBADMSG` to a message shorter than its header (`target/twigd/twigd.c`) |
+| Test | `target/fuzz/corpus/repro-message-shorter-than-header`, replayed in CI by `make fuzz-replay`; it crashes a build without the fix |
+| Status | **FIXED BUT NOT TARGET-VERIFIED** (fuzzed on linux-sim: `docs/evidence/sim/fuzz-twigd/`) |
+
+### T18 An enum variant name could fill its field with no terminator
+
+| | |
+|---|---|
+| Severity | High (out-of-bounds read) |
+| Root cause | `valid_name()` scanned up to `TWIG_KEY_MAX` bytes, but enum variant names live in a smaller field (`TWIG_VNAME_MAX`). A variant name that filled its field with no NUL passed the check, and later string reads ran past the field. |
+| Found by | the fuzz harness's invariant "every name in twigd's tables ends inside its field", after 75 870 executions |
+| Fix | `valid_name_in(s, cap)` checks each name against the size of its own field |
+| Test | `repro-enum-variant-fills-its-field` (same replay) |
+| Status | **FIXED BUT NOT TARGET-VERIFIED** |
+
+### T19 `abort` read an unterminated experiment id past the message
+
+| | |
+|---|---|
+| Severity | High (out-of-bounds read, copied into the ledger) |
+| Root cause | `TWIG_MSG_ABORT` compared and logged `spec.id` as a C string. An id that filled its field with no NUL was read past the end of the message by the comparison and by the ledger's escaping. |
+| Found by | reading the code; an AddressSanitizer reproducer confirmed it (use-after-poison in `esc()`, called from `do_command`) |
+| Fix | the id is copied with a bound (`%.*s`) before it is compared or logged |
+| Test | `repro-abort-unterminated-id` (same replay) |
+| Status | **FIXED BUT NOT TARGET-VERIFIED** |
+
+After the three fixes a 15-minute campaign ran 3 208 276 inputs with no crash, timeout or out-of-memory, and its corpus
+runs 768 of twigd.c's 862 lines. Of the 94 lines it misses, 88 are startup code that the harness does not run.
 
 ## Host (Python)
 
@@ -267,9 +307,54 @@ Status: **NOT IMPLEMENTED**.
 
 ### H9 No TLS on the console
 
-The server binds 127.0.0.1 by default and has no TLS. Remote use needs a TLS-terminating reverse proxy.
+The server bound 127.0.0.1 by default and had no TLS, so remote use needed a TLS-terminating reverse proxy.
+It now serves TLS itself: `twig serve --tls-cert CERT --tls-key KEY`. It allows TLS 1.2 and 1.3 with
+forward-secret AEAD suites only, sends HSTS, and refuses to start with a private key that others can read.
 
-Status: **NOT IMPLEMENTED** (documented in SECURITY_MODEL.md).
+Test: `test_websec.py::test_tls_serves_https_with_hsts_modern_ciphers_only_and_no_plaintext`, and the attack suite's
+`tls-*` attacks. Status: **FIXED AND VERIFIED ON HOST**.
+
+### H10–H21 Security pass: the console attacked as an intruder would
+
+`scripts/attack.py` attacks a live `twig serve` over sockets and HTTP(S) (see SECURITY_MODEL.md). Each row
+below was a real weakness when the pass began, and each has a regression test. All are **FIXED AND VERIFIED ON HOST**.
+
+| # | Finding | Fix | Test |
+|---|---|---|---|
+| H10 | A policy file could weaken the policy it was meant to narrow. Only agents' tool lists were filtered: a file could empty `approval_required` or `never_agents`, give the viewer role `admin`, raise rate limits, or turn four-eyes off. A misspelt key was silently ignored. | Merge that only narrows: lists of restrictions only grow, tools and permissions only shrink, limits only go down, four-eyes only turns on. An unknown key or a wrong type is refused. | `test_authz.py::test_a_policy_file_can_only_narrow_the_policy`, `…may_lower_limits_and_add_restrictions`, `…a_malformed_policy_file_is_refused` |
+| H11 | Request framing was trusted. `Content-Length: -1` started a read to the end of the stream. A chunked body was ignored (a smuggling risk behind a proxy), and duplicate lengths were accepted. A deeply nested JSON body raised `RecursionError` outside the handler's error handling, so the connection dropped with no answer. Any exception inside a handler was answered with a 500 that included its type and message. | `websec.body_length` and `parse_json`: one length of digits within the route's limit, otherwise 400, 411 or 413. A depth bomb is a 400. A 500 names an incident id only; the detail goes to the journal. | `test_websec.py::test_negative_content_length_is_refused_at_once`, `…malformed_or_ambiguous_bodies…`, `…deeply_nested_json…`, `…internal_errors_do_not_leak_details` |
+| H12 | One slow or greedy client could hold every server thread: no request deadline (slowloris) and no connection cap. | A per-connection deadline enforced by one reaper thread, read timeouts, a cap of 64 connections answered 503 beyond it, and a listen backlog of 128 | `…a_slow_client_is_cut_off_and_others_are_served`, `…connections_beyond_the_cap_get_503…` |
+| H13 | Any `Host` header was served, so a DNS-rebinding page could reach a console on loopback | Host allow-list: IP literals, `localhost`, this machine's name, `TWIG_ALLOWED_HOSTS` | `…dns_rebinding_host_is_refused…`, `…host_rules` |
+| H14 | Token guessing was unlimited | Per-address lockout with doubling backoff. While an address is locked, no credential is looked up. `X-Forwarded-For` counts only from trusted proxies. Lockouts are journaled for admins | `…repeated_bad_tokens_lock_the_address_out…`, `…lockout_doubles_caps_forgives…`, `…guessing_stream_tickets…` |
+| H15 | Tokens never expired and could not be rotated or disabled | `twig user add/rotate --ttl-days`, `rotate`, `disable`. A rotated or disabled user's live streams end too | `test_authz.py::test_tokens_rotate_expire_and_disable…`, `…a_live_session_ends…`, `…cli_manages_users…` |
+| H16 | A run's sub-resources skipped the scope check (IDOR). A user could read another scope's traces, and could cancel, comment on or approve its runs | A scope check on every run route and in the engine's `approve` and `cancel`: another scope's run, trace or approval is refused with 403. An unknown run or trace is a 404, never silently written | `test_authz.py::test_another_scope_cannot_act_on_or_read_a_run`, `…unknown_runs_and_traces_are_404…` |
+| H17 | Any signed-in user could pin a CPU core: `/api/graph?depth=10**18` looped long after the request deadline had closed the connection. Malformed numbers in a query were 500s | Depth clamped to 0–6; the walk stops when its frontier is empty; a malformed number is a 400 | `test_websec.py::test_signed_in_users_cannot_pin_a_cpu_or_turn_bad_numbers_into_server_errors` |
+| H18 | `twig.db` was created with the process umask (usually 0644): other local users could read the token hashes, the journal and the approvals | The store, its `-wal`/`-shm` files and backups are created 0600 in a 0700 directory; `twig secaudit` checks it | `test_secaudit.py::test_a_new_store_is_private_to_its_owner` |
+| H19 | A user could open live streams without limit | At most 4 per user; the newest wins | `test_websec.py::test_live_streams_are_capped_per_user_and_the_newest_wins` |
+| H20 | Error pages and redirects lacked the security headers, and `Server` named the Python version | The same headers on every response, `Server: twig` | `…every_response_carries_the_security_headers` |
+| H21 | `GET /api/me` read capabilities one row at a time: 31 queries for a fresh install, each taking the store lock. With 4 clients the signed-in rate fell to about half its one-client rate (720 from 1,429 req/s) | Two reads per listing, resolved in memory in the same scope order; single checks take one read. In alternating runs (host software on a 4-CPU VM, not QNX): 720 → 1,282 req/s at 4 clients, 700 → 1,345 at 16, 16-client p99 48.9 → 28.8 ms | `test_system.py::test_listing_capabilities_reads_the_store_twice_and_agrees_with_each_check`; the runs in `docs/evidence/host/perf/before-after-caps-fix/` |
+
+### H10 Capsule import crashed on a non-object `execution_status`
+
+| | |
+|---|---|
+| Severity | Medium (untrusted input: a shared capsule from anyone) |
+| Where | `host/twig/capsule.py` `validate()` |
+| Root cause | The recipient-only check read `set(c.get("execution_status"))` before the schema check had established its type; a list of lists raised `TypeError` instead of the declared `CapsuleError`. Found by structure-aware fuzzing (`host/tests/test_fuzz.py`). |
+| Fix | Read it as a set only when it is an object; the schema check then reports the bad type. |
+| Test | `test_fuzz.py::test_fuzz_capsule_structure` (seeded; it reaches the crash at round 231 without the fix). |
+| Status | **FIXED** |
+
+### H11 The simulation leaked every timer's pulse description
+
+| | |
+|---|---|
+| Severity | Low (linux-sim only; found by running twigd under LeakSanitizer) |
+| Where | `target/sim/qnxsim.c` `qnxsim_sigev_pulse()` |
+| Root cause | `SIGEV_PULSE_INIT` hung a `malloc`ed description off a `struct sigevent`, a value the caller owns (twigd's is on its stack), so nothing could free it. |
+| Fix | Static ring of descriptions; `timer_create()` copies one at once. |
+| Test | `scripts/msg-fuzz.sh` against the ASan/UBSan build (CI): twigd must exit cleanly. |
+| Status | **FIXED** |
 
 ## First QNX build (qcc, SDP 8.0.6)
 

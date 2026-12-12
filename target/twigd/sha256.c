@@ -1,3 +1,4 @@
+/* SHA-256 (FIPS 180-4) for twigd's hash-chained event ledger; the interface is in sha256.h. */
 #include "sha256.h"
 #include <stdio.h>
 #include <string.h>

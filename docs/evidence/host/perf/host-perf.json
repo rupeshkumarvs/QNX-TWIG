@@ -1,0 +1,193 @@
+{
+ "meta": {
+  "date": "2026-12-10",
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "cpus": 4,
+  "platform": "Linux x86_64",
+  "python": "3.13.18",
+  "commit": "de207e2+changes",
+  "quick": false,
+  "settings": {
+   "cell_s": 3.0,
+   "reps": 3,
+   "warm_s": 0.5,
+   "journal_events": 2000,
+   "explain_runs": 3,
+   "loop_s": 1.0
+  },
+  "provenance": "the host software (Python) on this machine, load generator and server sharing its CPUs; not QNX or twigd timing"
+ },
+ "http": [
+  {
+   "call": "GET /api/health",
+   "transport": "http",
+   "clients": 1,
+   "repetitions": 3,
+   "requests": 17362,
+   "req_per_s": 1928.4,
+   "req_per_s_range": [
+    1899.1,
+    1959.1
+   ],
+   "p50_ms": 0.51,
+   "p95_ms": 0.64,
+   "p99_ms": 0.73,
+   "errors": {}
+  },
+  {
+   "call": "GET /api/health",
+   "transport": "http",
+   "clients": 4,
+   "repetitions": 3,
+   "requests": 14316,
+   "req_per_s": 1637.8,
+   "req_per_s_range": [
+    1447.9,
+    1682.5
+   ],
+   "p50_ms": 2.33,
+   "p95_ms": 3.9,
+   "p99_ms": 4.88,
+   "errors": {}
+  },
+  {
+   "call": "GET /api/health",
+   "transport": "http",
+   "clients": 16,
+   "repetitions": 3,
+   "requests": 14482,
+   "req_per_s": 1619.5,
+   "req_per_s_range": [
+    1552.3,
+    1645.2
+   ],
+   "p50_ms": 8.15,
+   "p95_ms": 21.63,
+   "p99_ms": 30.13,
+   "errors": {}
+  },
+  {
+   "call": "GET /api/me",
+   "transport": "http",
+   "clients": 1,
+   "repetitions": 3,
+   "requests": 15549,
+   "req_per_s": 1743.1,
+   "req_per_s_range": [
+    1658.7,
+    1780.5
+   ],
+   "p50_ms": 0.55,
+   "p95_ms": 0.77,
+   "p99_ms": 0.88,
+   "errors": {}
+  },
+  {
+   "call": "GET /api/me",
+   "transport": "http",
+   "clients": 4,
+   "repetitions": 3,
+   "requests": 12130,
+   "req_per_s": 1325.3,
+   "req_per_s_range": [
+    1205.4,
+    1510.4
+   ],
+   "p50_ms": 2.88,
+   "p95_ms": 4.28,
+   "p99_ms": 5.04,
+   "errors": {}
+  },
+  {
+   "call": "GET /api/me",
+   "transport": "http",
+   "clients": 16,
+   "repetitions": 3,
+   "requests": 12599,
+   "req_per_s": 1391.7,
+   "req_per_s_range": [
+    1316.4,
+    1481.8
+   ],
+   "p50_ms": 10.73,
+   "p95_ms": 21.26,
+   "p99_ms": 26.81,
+   "errors": {}
+  },
+  {
+   "call": "GET /api/me",
+   "transport": "https",
+   "clients": 1,
+   "repetitions": 3,
+   "requests": 5543,
+   "req_per_s": 606.3,
+   "req_per_s_range": [
+    595.9,
+    645.1
+   ],
+   "p50_ms": 1.65,
+   "p95_ms": 2.0,
+   "p99_ms": 2.37,
+   "errors": {}
+  },
+  {
+   "call": "GET /api/me",
+   "transport": "https",
+   "clients": 4,
+   "repetitions": 3,
+   "requests": 8949,
+   "req_per_s": 1014.6,
+   "req_per_s_range": [
+    941.0,
+    1024.8
+   ],
+   "p50_ms": 3.84,
+   "p95_ms": 5.85,
+   "p99_ms": 6.74,
+   "errors": {}
+  },
+  {
+   "call": "GET /api/me",
+   "transport": "https",
+   "clients": 16,
+   "repetitions": 3,
+   "requests": 7223,
+   "req_per_s": 853.4,
+   "req_per_s_range": [
+    645.4,
+    900.8
+   ],
+   "p50_ms": 17.68,
+   "p95_ms": 33.48,
+   "p99_ms": 41.36,
+   "errors": {}
+  }
+ ],
+ "journal": {
+  "events": 2001,
+  "chain_ok": true,
+  "append_per_s": 7481,
+  "append_ms": 0.134,
+  "verify_per_s": 158489
+ },
+ "ledger": {
+  "ledgers": 12,
+  "lines": 1458,
+  "lines_per_s": 264693
+ },
+ "explain": {
+  "run": "docs/evidence/qnx/twigbench-qnx-x86_64-qemu-T/T",
+  "verdict": "DIAGNOSED",
+  "trace_lines": 83474,
+  "runs": 3,
+  "median_s": 4.34,
+  "min_s": 4.18,
+  "trace_lines_per_s": 19214
+ },
+ "auth": {
+  "token_checks_per_s": 124102,
+  "grants_signed_per_s": 9415,
+  "grant_checks_per_s": 78582
+ },
+ "problems": []
+}

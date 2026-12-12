@@ -85,6 +85,12 @@ MIGRATIONS = [
     CREATE TABLE exchange_pending (id TEXT PRIMARY KEY, principal TEXT NOT NULL, action TEXT NOT NULL,
         args TEXT NOT NULL, summary TEXT NOT NULL, created REAL NOT NULL, expires REAL NOT NULL);
     """,
+    # 5: token lifetimes. token_expires: when the token stops working (NULL: never); token_issued: when it was issued,
+    # so a live session opened with an older token ends when the token is rotated
+    """
+    ALTER TABLE principals ADD COLUMN token_expires REAL;
+    ALTER TABLE principals ADD COLUMN token_issued REAL
+    """,
 ]
 
 
@@ -92,7 +98,8 @@ class Store:
     def __init__(self, path: str | None = None):
         self.path = path or os.environ.get("TWIG_DB") or os.path.join(HOME, "twig.db")
         if self.path != ":memory:":
-            os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
+            os.makedirs(os.path.dirname(os.path.abspath(self.path)), mode=0o700, exist_ok=True)
+            _create_private(self.path)
         self.db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None, timeout=30)
         self.db.row_factory = sqlite3.Row
         self.lock = threading.RLock()
@@ -156,10 +163,18 @@ class Store:
 
     def backup(self, dest: str) -> str:
         with self.lock:
+            _create_private(dest)
             out = sqlite3.connect(dest)
             self.db.backup(out)
             out.close()
         return dest
+
+
+def _create_private(path: str) -> None:
+    """Create a database file readable by its owner only (SQLite's -wal and -shm files take the same mode): it holds
+    token digests, the journal and every comment. An existing file keeps its mode; `twig secaudit` reports it."""
+    if not os.path.exists(path):
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
 
 
 def dumps(o) -> str:

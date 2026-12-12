@@ -41,7 +41,7 @@ import sys
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass
 
-from . import __version__, bench, capsule, ledger
+from . import __version__, bench, capsule, ledger, sshsig
 from .scenarios import SCENARIOS
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -66,6 +66,7 @@ DEFAULT_POLICY: dict = {
     "rollbacks": {"max_count": None, "max_latency_us": None, "ignore_apps": ["twigbench"],
                   "require_benchmark_ok": True},
     "scenarios": {"inconclusive": "warn", "required": []},
+    "signature": {"require": False, "allowed_signers": None, "identity": None, "namespace": "twig-ledger"},
 }
 
 # id -> (name, short description, help). Levels are per result, not per rule.
@@ -105,6 +106,9 @@ RULES: dict[str, tuple[str, str, str]] = {
               "follows policy scenarios.inconclusive."),
     "TG012": ("SimulationShippable", "A shippable verdict measured on linux-sim is flagged",
               "On linux-sim the p99 latency proof comes from Linux scheduling, so it says nothing about QNX."),
+    "TG013": ("LedgerSignature", "The ledger is signed by a key the policy trusts (events.jsonl.sig)",
+              "The hash chain proves integrity only: whoever can rewrite the whole chain can forge it. An "
+              "`ssh-keygen -Y sign` signature checked against allowed_signers proves who produced it."),
 }
 
 
@@ -184,6 +188,18 @@ def _check_policy(p: dict, path: str) -> None:
         bad("scenarios.inconclusive must be 'warn', 'fail' or 'pass'")
     if not isinstance(s["required"], list) or not all(isinstance(x, str) for x in s["required"]):
         bad("scenarios.required must be a list of scenario ids")
+    sg = p["signature"]
+    if not isinstance(sg["require"], bool):
+        bad("signature.require must be true or false")
+    for k in ("allowed_signers", "identity"):
+        if sg[k] is not None and not (isinstance(sg[k], str) and sg[k]):
+            bad(f"signature.{k} must be null or a non-empty string")
+    if not isinstance(sg["namespace"], str) or not sg["namespace"]:
+        bad("signature.namespace must be a non-empty string")
+    if sg["require"] and not sg["allowed_signers"]:
+        bad("signature.require needs signature.allowed_signers (the trusted keys)")
+    if sg["allowed_signers"] and not os.path.isabs(sg["allowed_signers"]):
+        sg["allowed_signers"] = os.path.join(os.path.dirname(os.path.abspath(path)), sg["allowed_signers"])
 
 
 # ------------------------------------------------------------------ helpers --
@@ -221,6 +237,43 @@ class Gate:
     def result(self) -> str:
         return {0: "PASS", 1: "FAIL", 2: "INVALID"}[self.exit_code]
 
+    # ------------------------------------------------------- signature --
+    def check_signature(self, ev_rel: str) -> None:
+        """TG013: a detached `ssh-keygen -Y sign` signature next to the ledger.
+        Unsigned is a finding only when the policy requires a signature; a
+        signature that does not verify means the bytes are not what was
+        signed (exit 2); one by a key the policy does not list is an error."""
+        pol, sig_rel = self.policy["signature"], ev_rel + ".sig"
+        sig = self.read_lines(sig_rel)
+        if sig is None:
+            if pol["require"]:
+                self.add("TG013", "error", f"{ev_rel} is not signed ({sig_rel} missing) and the policy requires it",
+                         ev_rel)
+            return
+        if not pol["allowed_signers"]:
+            self.add("TG013", "warning", f"{sig_rel} present but the policy names no signature.allowed_signers: "
+                                         "who signed it was not checked", sig_rel)
+            return
+        try:
+            with open(pol["allowed_signers"], encoding="utf-8") as f:
+                allowed = f.read()
+            with open(self.path(ev_rel), "rb") as f:
+                data = f.read()
+        except OSError as e:
+            self.add("TG013", "error", f"cannot read the trust file or ledger: {e}", sig_rel, invalid=True)
+            return
+        r = sshsig.verify(data, "\n".join(sig), allowed, pol["namespace"], pol["identity"])
+        st = r["status"]
+        if st == "VALID":
+            self.add("TG013", "pass", f"{ev_rel}: signed by {r['principal']} ({r['fingerprint']})", sig_rel, 1)
+        elif st == "INVALID":
+            self.add("TG013", "error", f"{ev_rel}: {r['reason']}", sig_rel, 1, invalid=True)
+        elif st == "UNTRUSTED":
+            self.add("TG013", "error", f"{ev_rel}: {r['reason']}", sig_rel, 1)
+        else:                                     # UNSUPPORTED: never counted as signed
+            self.add("TG013", "error" if pol["require"] else "warning",
+                     f"{ev_rel}: signature not checked: {r['reason']}", sig_rel, 1)
+
     # --------------------------------------------------------- ledgers --
     def check_ledger(self, rel_dir: str, lines: list[str], anchor_obj: dict | None,
                      anchor_file: str) -> tuple[bool, dict]:
@@ -233,6 +286,7 @@ class Gate:
             return False, r
         self.add("TG002", "pass", f"{ev_rel}: {r['events']} events, {r['chains']} chain(s), head {r['head'][:16]}…",
                  ev_rel, len(lines))
+        self.check_signature(ev_rel)
         anc = (anchor_obj or {}).get("ledger") or {}
         if not anc.get("head"):
             lvl = "error" if self.policy["ledger"]["missing_anchor"] == "fail" else "warning"

@@ -1,0 +1,108 @@
+{
+ "what": "libFuzzer campaign against twigd's message dispatcher, through target/fuzz/fuzz_twigd.c",
+ "provenance": "linux-sim: twigd compiled for the Linux simulation of QNX message passing (target/sim/qnxsim.c), on a 4-CPU x86_64 Linux VM. Not QNX: it shows what twigd's code does with hostile messages, not how QNX's kernel delivers them.",
+ "date": "2026-12-10",
+ "started": "2026-12-10T04:23:22Z",
+ "finished": "2026-12-10T04:38:27Z",
+ "compiler": "clang 18.1.3",
+ "sanitizers": "AddressSanitizer + UndefinedBehaviorSanitizer (-fno-sanitize-recover=undefined); bytes past each received message are poisoned, so a read beyond the message is a crash",
+ "invariants_checked_after_every_step": [
+  "every message is answered exactly once, and no pulse is answered",
+  "every flag value lies inside its declared schema",
+  "every name in twigd's tables is NUL-terminated inside its field",
+  "every reply string is terminated",
+  "the shared-memory seqlock is even between messages",
+  "twigd's client list matches the harness's",
+  "no experiment runs on a flag that does not exist"
+ ],
+ "command": "make -C target PLATFORM=linux-sim build/fuzz/fuzz_twigd && target/build/fuzz/fuzz_twigd -fork=3 -max_total_time=900 -print_final_stats=1 -dict=target/fuzz/twigd.dict CORPUS_DIR",
+ "starting_corpus": "2240 inputs: the 12 committed seeds (target/fuzz/corpus) plus the corpora of the earlier, shorter runs that found the bugs below",
+ "sha256": {
+  "target/twigd/twigd.c": "740d13093c0a78686db2c784a948ce588f5d9f1e8b6db1a01b1f8b10a8b8da70",
+  "target/fuzz/fuzz_twigd.c": "4bd2fe63cbdac1dd70f1f6183a909cbf3330fb8cdab7043ccf78ae6ac6e7b6f6",
+  "target/build/fuzz/fuzz_twigd (not committed)": "d147de7429d3659a5ccd977e9eed7bd20fa693ebb8db0a0bc49ca9615f9ea36c"
+ },
+ "result": {
+  "seconds": 904,
+  "workers": 3,
+  "executions": 3208276,
+  "executions_per_s": 3549,
+  "libfuzzer_fork_cov": 4039,
+  "libfuzzer_fork_ft": 4213,
+  "corpus_inputs": 1268,
+  "crashes": 0,
+  "timeouts": 0,
+  "out_of_memory": 0,
+  "note": "libfuzzer_fork_cov and libfuzzer_fork_ft are the cov: and ft: figures libFuzzer printed in -fork mode; a single-process run prints counts gathered another way, so compare runs by source coverage"
+ },
+ "source_coverage": {
+  "how": "the corpus replayed through a clang source-coverage build (fuzz/replay.c, -fprofile-instr-generate -fcoverage-mapping), reported by llvm-cov 18",
+  "twigd.c_campaign_corpus": {
+   "inputs": 2631,
+   "lines": [
+    768,
+    862
+   ],
+   "branches": [
+    559,
+    646
+   ],
+   "functions": [
+    44,
+    47
+   ]
+  },
+  "twigd.c_committed_seeds": {
+   "inputs": 12,
+   "lines": [
+    634,
+    862
+   ],
+   "branches": [
+    335,
+    646
+   ],
+   "functions": [
+    42,
+    47
+   ]
+  },
+  "not_reached": "88 of the 94 lines the campaign corpus does not reach are startup: twigd_main (79), start_tick_timer (8) and on_signal (1), which the harness does not run; it calls the dispatcher directly. Of the 774 other lines, 768 ran.",
+  "evt.c_campaign_corpus": {
+   "lines": [
+    102,
+    103
+   ]
+  },
+  "sha256.c_campaign_corpus": {
+   "lines": [
+    44,
+    44
+   ]
+  }
+ },
+ "bugs_found_and_fixed": [
+  {
+   "id": "message-shorter-than-header",
+   "found_by": "libFuzzer, 6 executions into the first run (AddressSanitizer: use-after-poison)",
+   "bug": "a message shorter than its own header was dispatched on hdr.type, which then held whatever the previous message left in the receive buffer",
+   "fix": "twigd answers EBADMSG to a message shorter than its header",
+   "reproducer": "target/fuzz/corpus/repro-message-shorter-than-header"
+  },
+  {
+   "id": "enum-variant-fills-its-field",
+   "found_by": "the harness's invariant check, 75 870 executions into the second run",
+   "bug": "an enum variant name that filled its 16-byte field with no NUL passed valid_name(), which was bounded by the larger key size, so later string reads ran past the field",
+   "fix": "valid_name_in(s, cap) checks each name against the size of its own field",
+   "reproducer": "target/fuzz/corpus/repro-enum-variant-fills-its-field"
+  },
+  {
+   "id": "abort-unterminated-id",
+   "found_by": "reading the code; an AddressSanitizer reproducer confirmed it (use-after-poison in esc() called from do_command)",
+   "bug": "TWIG_MSG_ABORT compared and logged the experiment id as a C string; an id filling its field was read past the message into the ledger",
+   "fix": "the id is copied with a bound before it is compared or logged",
+   "reproducer": "target/fuzz/corpus/repro-abort-unterminated-id"
+  }
+ ],
+ "checked": "each reproducer crashes a build with its fix reverted and passes on the fixed code; `make -C target PLATFORM=linux-sim fuzz-replay` (gcc, ASan + UBSan) replays all 12 committed inputs in CI"
+}

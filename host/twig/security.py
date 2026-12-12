@@ -61,17 +61,56 @@ DEFAULT_POLICY = {
 }
 
 
+PERMS = ("read", "intent", "comment", "cancel", "approve", "admin")      # every human permission the server checks
+LIMITS = ("rate_per_minute", "grant_ttl_s", "grant_budget")
+
+
 def load_policy(path: str | None = None) -> dict:
-    p = dict(DEFAULT_POLICY)
+    """The default policy, narrowed by an optional JSON file ($TWIG_POLICY). A file can only make it stricter:
+    never_agents and approval_required only grow; an agent's tools and a built-in role's permissions only shrink
+    (agents it does not know are dropped); the limits only go down; four_eyes can only be turned on. A new human role may
+    be added, from the known permissions. A tool on never_agents leaves every agent's list. Anything else in the file
+    (an unknown key, a wrong type) is refused with ValueError: a typo must not quietly leave the policy weaker."""
+    p = json.loads(json.dumps(DEFAULT_POLICY))
     path = path or os.environ.get("TWIG_POLICY")
     if path and os.path.exists(path):
         with open(path, encoding="utf-8") as f:
-            override = json.load(f)
-        for k, v in override.items():
-            # an override may only narrow agent permissions, never add a never_agents tool
-            if k == "agents":
-                v = {a: [t for t in tools if t not in p["never_agents"]] for a, tools in v.items()}
-            p[k] = v
+            o = json.load(f)
+        if not isinstance(o, dict):
+            raise ValueError("policy file: expected a JSON object")
+        unknown = set(o) - {"agents", "humans", "never_agents", "approval_required", "four_eyes", *LIMITS}
+        if unknown:
+            raise ValueError(f"policy file: unknown keys {sorted(unknown)}")
+
+        def names(v, what):
+            if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+                raise ValueError(f"policy file: {what} must be a list of strings")
+            return v
+
+        def table(v, what):
+            if not isinstance(v, dict):
+                raise ValueError(f"policy file: {what} must be an object")
+            return {k: names(x, f"{what}.{k}") for k, x in v.items()}
+
+        for k in ("never_agents", "approval_required"):
+            if k in o:
+                p[k] = p[k] + [t for t in dict.fromkeys(names(o[k], k)) if t not in p[k]]
+        for agent, tools in table(o.get("agents", {}), "agents").items():
+            if agent in p["agents"]:
+                p["agents"][agent] = [t for t in DEFAULT_POLICY["agents"][agent] if t in tools]
+        p["agents"] = {a: [t for t in ts if t not in p["never_agents"]] for a, ts in p["agents"].items()}
+        for role, perms in table(o.get("humans", {}), "humans").items():
+            base = DEFAULT_POLICY["humans"].get(role, PERMS)
+            p["humans"][role] = [x for x in base if x in perms]
+        for k in LIMITS:
+            if k in o:
+                if not isinstance(o[k], int) or isinstance(o[k], bool) or o[k] < 1:
+                    raise ValueError(f"policy file: {k} must be a positive integer")
+                p[k] = min(p[k], o[k])
+        if "four_eyes" in o:
+            if not isinstance(o["four_eyes"], bool):
+                raise ValueError("policy file: four_eyes must be true or false")
+            p["four_eyes"] = bool(p.get("four_eyes")) or o["four_eyes"]
     return p
 
 
@@ -122,6 +161,18 @@ def injection_flags(o) -> list[str]:
 
 
 # --------------------------------------------------------------- identity ---
+def _digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _expiry(ttl_days: float | None) -> float | None:
+    if ttl_days is None:
+        return None
+    if not 0 < ttl_days <= 3650:
+        raise ValueError("ttl_days must be more than 0 and at most 3650")
+    return time.time() + ttl_days * 86400
+
+
 def load_signing_key(store: Store) -> bytes:
     """The grant-signing key never lives in the database: anyone who can read
     twig.db (a backup, a debugging copy) must not be able to mint grants.
@@ -155,31 +206,70 @@ class Identity:
         self.key = load_signing_key(store)
         for role in self.policy["agents"]:
             if not store.one("SELECT id FROM principals WHERE id=?", (f"agent:{role}",)):
-                store.x("INSERT INTO principals VALUES (?,?,?,?,?,?,?,0)",
+                store.x("INSERT INTO principals (id, kind, name, roles, scopes, token_hash, created, disabled) "
+                        "VALUES (?,?,?,?,?,?,?,0)",
                         (f"agent:{role}", "agent", role, dumps([role]), dumps(["org"]), None, int(time.time())))
 
     # humans
-    def add_user(self, name: str, roles: list[str], scopes: list[str] | None = None) -> str:
+    def add_user(self, name: str, roles: list[str], scopes: list[str] | None = None,
+                 ttl_days: float | None = None) -> str:
+        """A person's token, shown once. Only its SHA-256 is stored; `ttl_days` makes it expire."""
         bad = [r for r in roles if r not in self.policy["humans"]]
         if bad or not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", name):
             raise ValueError(f"bad user name or roles {bad}")
-        token = "twu_" + secrets.token_urlsafe(24)
+        token, expires = "twu_" + secrets.token_urlsafe(24), _expiry(ttl_days)
         pid = f"user:{name}"
-        self.s.x("INSERT OR REPLACE INTO principals VALUES (?,?,?,?,?,?,?,0)",
-                 (pid, "human", name, dumps(roles), dumps(scopes or ["org", pid]),
-                  hashlib.sha256(token.encode()).hexdigest(), int(time.time())))
-        self.j.append("principal_added", actor="admin", subject=pid, roles=roles)
+        self.s.x("INSERT OR REPLACE INTO principals (id, kind, name, roles, scopes, token_hash, created, disabled, "
+                 "token_expires, token_issued) VALUES (?,?,?,?,?,?,?,0,?,?)",
+                 (pid, "human", name, dumps(roles), dumps(scopes or ["org", pid]), _digest(token), int(time.time()),
+                  expires, time.time()))
+        self.s.x("DELETE FROM stream_tickets WHERE principal=?", (pid,))
+        self.j.append("principal_added", actor="admin", subject=pid, roles=roles, expires=expires)
         return token
 
-    def user(self, token: str | None) -> dict | None:
-        if not token:
-            return None
-        r = self.s.one("SELECT * FROM principals WHERE token_hash=? AND disabled=0",
-                       (hashlib.sha256(token.encode()).hexdigest(),))
+    def rotate(self, name: str, ttl_days: float | None = None) -> str:
+        """A new token for a person; the old one stops working at once, and so do sessions opened with it."""
+        pid = f"user:{name}"
+        token, expires = "twu_" + secrets.token_urlsafe(24), _expiry(ttl_days)
+        if not self.s.x("UPDATE principals SET token_hash=?, token_expires=?, token_issued=? WHERE id=? AND kind='human'",
+                        (_digest(token), expires, time.time(), pid)):
+            raise KeyError(name)
+        self.s.x("DELETE FROM stream_tickets WHERE principal=?", (pid,))
+        self.j.append("token_rotated", actor="admin", subject=pid, expires=expires)
+        return token
+
+    def set_disabled(self, name: str, disabled: bool) -> None:
+        pid = f"user:{name}"
+        if not self.s.x("UPDATE principals SET disabled=? WHERE id=? AND kind='human'", (int(disabled), pid)):
+            raise KeyError(name)
+        if disabled:
+            self.s.x("DELETE FROM stream_tickets WHERE principal=?", (pid,))
+        self.j.append("principal_disabled" if disabled else "principal_enabled", actor="admin", subject=pid)
+
+    def users(self) -> list[dict]:
+        """People, never their token hashes."""
+        return [{"name": r["name"], "roles": json.loads(r["roles"]), "scopes": json.loads(r["scopes"]),
+                 "created": r["created"], "expires": r["token_expires"], "disabled": bool(r["disabled"])}
+                for r in self.s.q("SELECT * FROM principals WHERE kind='human' ORDER BY name")]
+
+    def session_valid(self, principal: str, opened: float) -> bool:
+        """A session opened at `opened` is still good: its principal is enabled, its token not expired, and the token
+        not rotated since."""
+        return self.s.one("SELECT 1 ok FROM principals WHERE id=? AND disabled=0 AND (token_expires IS NULL OR "
+                          "token_expires > ?) AND COALESCE(token_issued, 0) <= ?",
+                          (principal, time.time(), opened)) is not None
+
+    def _person(self, r: dict | None) -> dict | None:
         if r:
             r["roles"], r["scopes"] = json.loads(r["roles"]), json.loads(r["scopes"])
             r["perms"] = sorted({p for role in r["roles"] for p in self.policy["humans"].get(role, [])})
         return r
+
+    def user(self, token: str | None) -> dict | None:
+        if not token:
+            return None
+        return self._person(self.s.one("SELECT * FROM principals WHERE token_hash=? AND disabled=0 AND "
+                                       "(token_expires IS NULL OR token_expires > ?)", (_digest(token), time.time())))
 
     def can(self, user: dict | None, perm: str) -> bool:
         return bool(user) and perm in user["perms"]
@@ -235,11 +325,8 @@ class Identity:
             db.execute("DELETE FROM stream_tickets WHERE hash=?", (h,))
         if not r or r[1] < time.time():
             return None
-        u = self.s.one("SELECT * FROM principals WHERE id=? AND disabled=0", (r[0],))
-        if u:
-            u["roles"], u["scopes"] = json.loads(u["roles"]), json.loads(u["scopes"])
-            u["perms"] = sorted({p for role in u["roles"] for p in self.policy["humans"].get(role, [])})
-        return u
+        return self._person(self.s.one("SELECT * FROM principals WHERE id=? AND disabled=0 AND "
+                                       "(token_expires IS NULL OR token_expires > ?)", (r[0], time.time())))
 
     def rate_ok(self, principal: str, per_minute: int) -> bool:
         """Persistent rate limit shared by every process using this store."""

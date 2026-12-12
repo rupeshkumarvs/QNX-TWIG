@@ -19,8 +19,12 @@ Results:
   verify EVENTS [--head H]                     check the SHA-256 hash-chained ledger
   gate DIR [--policy F] [--require-platform P] [--sarif|--junit|--json OUT]   CI verdict (docs/CI_GATE.md)
   incident EVENTS [--narrate] [--lang L]       AI SRE: incidents, root cause, actions
-  why TRACE.txt [--events EVENTS] [--names PIDS] [--markdown]
-                                               QNX kernel trace (traceprinter text): why a deadline missed
+  why TRACE.txt|TRACE.kev [--events EVENTS] [--names PIDS] [--markdown] [--chrome-trace OUT.json]
+                                               QNX kernel trace (traceprinter text or .kev): why a deadline missed
+  kev print TRACE.kev [-o OUT] | check TRACE.kev
+                                               read a binary .kev without traceprinter; buffer-loss check
+  sig verify FILE --allowed-signers F [-I ID] [-n NS]
+                                               check an `ssh-keygen -Y sign` signature (FILE.sig), stdlib only
 Fleet memory and operations:
   memory remember EVENTS --device D | recall [KEY] | decision KEY VALUE
          | improve | forget [--id F] [--key K] [--device D] | graph
@@ -36,8 +40,9 @@ TWIG Exchange (portable, evidence-carrying experiment capsules):
   exchange create ... --location here|"CITY@LAT,LON"   opt-in, city precision, shown as declared
   geo sites | geo here | geo set SITE_ID|"CITY@LAT,LON" --as APPROVER | geo clear --as APPROVER
 Unified system (one store: $TWIG_HOME/twig.db; fleet: $TWIG_FLEET or --target):
-  serve [--port 8765] [--sim N]                web console + API + worker (--sim: N simulated targets)
-  user add NAME --role viewer|operator|approver|admin
+  serve [--port 8765] [--sim N] [--tls-cert C --tls-key K]   web console + API + worker (--sim: N simulated targets)
+  user add NAME --role viewer|operator|approver|admin [--ttl-days N]
+  user rotate NAME [--ttl-days N] | disable NAME | enable NAME | list
   do "INTENT" [--as NAME] [--lang L] [--wait]  start a workflow from an intent
   runs | run ID | approve APPROVAL [--reject] [--reason R] --as NAME | cancel RUN --as NAME
   resume                                       reconcile and requeue steps after a crash
@@ -49,6 +54,8 @@ Unified system (one store: $TWIG_HOME/twig.db; fleet: $TWIG_FLEET or --target):
   eval [intent|planner|workflow|all] [--ablate STEP] | eval capture RUN
   skills                                       skill registry (schemas, permissions, evals)
   backup FILE                                  consistent copy of the store
+  secaudit [--host H] [--tls-cert C --tls-key K]   security posture: file modes, tokens, policy, journal chain,
+                                               lockout, exposure; exit 0 no finding, 1 finding, 2 inconclusive
 """
 from __future__ import annotations
 
@@ -129,9 +136,9 @@ def _system(a, sim: int = 0):
 
 def _who(S, name: str | None):
     name = name or os.environ.get("TWIG_USER")
-    r = S.store.one("SELECT * FROM principals WHERE id=?", (f"user:{name}",)) if name else None
+    r = S.store.one("SELECT * FROM principals WHERE id=? AND disabled=0", (f"user:{name}",)) if name else None
     if not r:
-        sys.exit("twig: pass --as NAME (a user created with 'twig user add')")
+        sys.exit("twig: pass --as NAME (an enabled user created with 'twig user add')")
     r["roles"], r["scopes"] = json.loads(r["roles"]), json.loads(r["scopes"])
     r["perms"] = sorted({p for role in r["roles"] for p in S.identity.policy["humans"].get(role, [])})
     return r
@@ -148,6 +155,9 @@ def _system_cmd(a, c: str, rest: list[str]) -> int:
     p.add_argument("--reason", default="")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--ttl-days", type=float)
+    p.add_argument("--tls-cert", help="serve HTTPS with this certificate (PEM); needs --tls-key")
+    p.add_argument("--tls-key", help="the certificate's private key (PEM, mode 600)")
     p.add_argument("--sim", type=int, default=0)
     p.add_argument("--scope", default="org")
     p.add_argument("--percent", type=int, default=100)
@@ -155,14 +165,31 @@ def _system_cmd(a, c: str, rest: list[str]) -> int:
     p.add_argument("--otlp")
     p.add_argument("--ablate")
     o = p.parse_args(rest)
-    S = _system(a, o.sim)
+    try:
+        S = _system(a, o.sim)
+    except PermissionError as e:       # the grant key (or the store) is open to others: that is the audit's finding
+        if c != "secaudit":
+            raise
+        _out({"verdict": "findings", "checks": [{"check": "grant key private", "status": "FAIL", "detail": str(e),
+                                                 "fix": "chmod 600 the file named in the detail"}]})
+        return 1
     E, args = S.engine, o.args
+    if c == "secaudit":
+        from . import secaudit
+        if bool(o.tls_cert) != bool(o.tls_key):
+            sys.exit("twig secaudit: --tls-cert and --tls-key go together")
+        res = secaudit.audit(S, o.host, (o.tls_cert, o.tls_key) if o.tls_cert else None)
+        _out(secaudit.report(res))
+        return secaudit.verdict(res)
     if c == "serve":
         from .server import serve
-        httpd = serve(S, o.host, o.port)
+        if bool(o.tls_cert) != bool(o.tls_key):
+            sys.exit("twig serve: --tls-cert and --tls-key go together")
+        httpd = serve(S, o.host, o.port, tls=(o.tls_cert, o.tls_key) if o.tls_cert else None)
         if o.sim:
             print(f"SIMULATED fleet of {o.sim} targets (no QNX hardware; nothing measured)", file=sys.stderr)
-        print(f"twig console on http://{o.host}:{o.port}  (store {S.store.path})", file=sys.stderr)
+        scheme = "https" if httpd.cfg.tls else "http"
+        print(f"twig console on {scheme}://{o.host}:{o.port}  (store {S.store.path})", file=sys.stderr)
         import signal
 
         def _term(*_):          # SIGTERM (docker stop, a supervisor) shuts down as cleanly as Ctrl-C
@@ -179,10 +206,26 @@ def _system_cmd(a, c: str, rest: list[str]) -> int:
             S.store.close()
         return 0
     if c == "user":
-        if len(args) != 2 or args[0] != "add" or not o.role:
-            sys.exit("twig user add NAME --role viewer|operator|approver|admin")
-        _out({"user": args[1], "roles": o.role, "token": S.identity.add_user(args[1], o.role),
-              "note": "the token is shown once; store it like a password"})
+        usage = ("twig user add NAME --role viewer|operator|approver|admin [--ttl-days N] | rotate NAME [--ttl-days N]"
+                 " | disable NAME | enable NAME | list")
+        try:
+            if args == ["list"]:
+                _out(S.identity.users())
+            elif len(args) == 2 and args[0] == "add" and o.role:
+                _out({"user": args[1], "roles": o.role, "token": S.identity.add_user(args[1], o.role, ttl_days=o.ttl_days),
+                      "expires_in_days": o.ttl_days, "note": "the token is shown once; store it like a password"})
+            elif len(args) == 2 and args[0] == "rotate":
+                _out({"user": args[1], "token": S.identity.rotate(args[1], o.ttl_days), "expires_in_days": o.ttl_days,
+                      "note": "the old token and every session opened with it have stopped working"})
+            elif len(args) == 2 and args[0] in ("disable", "enable"):
+                S.identity.set_disabled(args[1], args[0] == "disable")
+                _out({"user": args[1], "disabled": args[0] == "disable"})
+            else:
+                sys.exit(usage)
+        except KeyError:
+            sys.exit(f"twig: no user {args[1]!r}")
+        except ValueError as e:
+            sys.exit(f"twig: {e}")
         return 0
     if c == "do":
         r = E.create(" ".join(args), _who(S, o.who), o.lang, "cli", scope=o.scope)
@@ -475,9 +518,15 @@ def main(argv=None) -> int:
         if c == "gate":
             from . import gate
             return gate.main(rest)
+        if c == "kev":
+            from . import kevbin
+            return kevbin.main(rest)
         if c == "why":
             from . import kev
             return kev.main(rest)
+        if c == "sig":
+            from . import sshsig
+            return sshsig.main(rest)
         if c in ("flags", "clients", "status"):
             _out(getattr(_target(a), c)())
         elif c == "abort":
@@ -673,7 +722,7 @@ def main(argv=None) -> int:
             _out(ro.rollout(devs, o.key, o.value, o.control, [int(x) for x in o.stages.split(",")], o.soak,
                             Memory(), AuditLog(o.audit), approve, o.force))
         elif c in ("serve", "user", "do", "runs", "run", "approve", "cancel", "resume", "kg", "caps", "kill", "journal",
-                   "trace", "eval", "skills", "backup"):
+                   "trace", "eval", "skills", "backup", "secaudit"):
             return _system_cmd(a, c, rest)
         elif c == "mcp":
             from .ledger import AuditLog

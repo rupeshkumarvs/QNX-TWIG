@@ -16,7 +16,9 @@
  *      since it was applied) the stricter warmup_guard applies instead.
  *      A sliding budget (>= miss_budget misses in the last 64 windows of a
  *      non-default configuration) catches sporadic misses that never reach
- *      the per-window count, e.g. heavy-tailed execution times.
+ *      the per-window count, and a rate test (a CUSUM on "this window had a
+ *      miss" against miss_rate_ppm) catches misses that are rarer still but
+ *      too frequent, e.g. heavy-tailed execution times (guard.c).
  *      This layer cannot be disabled.
  *   2. predictive: an extreme-value fit of window maxima may roll back
  *      earlier, but only when its model checks pass (enough windows,
@@ -49,6 +51,7 @@
 #include <unistd.h>
 
 #include "evt.h"
+#include "guard.h"
 #include "sha256.h"
 
 #ifdef QNXSIM
@@ -60,6 +63,7 @@
 #define MAX_BLOCKS       200
 #define MAX_LATCH        4
 #define TAIL_N           64           /* window maxima kept for the EVT fit */
+_Static_assert(TAIL_N == TWIG_GUARD_KEEP, "the fit and the miss budget cover the same windows (docs)");
 
 typedef struct {
     int      active;
@@ -79,10 +83,7 @@ typedef struct {
     /* predictive guardrail: window maxima since the last flag change */
     double   tail[TAIL_N];
     uint32_t tail_n, tail_head, tail_gen, tail_emit;
-    uint32_t gen_misses;                 /* deadline misses since that change */
-    uint32_t warm_n;                     /* full windows at the current gen   */
-    uint32_t mring[TAIL_N];              /* misses of the last TAIL_N windows */
-    uint32_t mhead, msum;
+    twig_guard_t guard;                  /* deterministic layers (guard.h)    */
 } client_t;
 
 typedef struct {
@@ -122,6 +123,8 @@ static struct {
     uint32_t       tail_k_milli;         /* confidence multiplier k x 1000   */
     uint32_t       warmup_guard;         /* guard while a non-default config is new */
     uint32_t       miss_budget;          /* misses per TAIL_N windows of a non-default config */
+    uint32_t       miss_rate_ppm;        /* rate layer: allowed P(window has a miss); 0 = off */
+    uint32_t       rate_h_milli;         /* rate layer: CUSUM alarm threshold x 1000 */
     uint64_t       pulses_rejected;      /* pending count, logged once per tick */
     uint64_t       cmds_denied;          /* idem, for commands refused by credential */
     int            last_denied_pid;
@@ -277,11 +280,19 @@ static int config_safe(int slot)
 /* Deterministic guard for one client: the stricter warm-up guard while a
  * non-default configuration has fewer than tail_min full windows behind it
  * (the predictive layer has no model yet), else the table guard. */
+static twig_guard_cfg_t guard_cfg(int slot)
+{
+    twig_guard_cfg_t g = { .guard = S.tab->guard_misses, .warmup_guard = S.warmup_guard,
+                           .miss_budget = S.miss_budget, .tail_min = S.tail_min,
+                           .window_cycles = S.cl[slot].window_cycles };
+    twig_guard_rate_params(&g, S.miss_rate_ppm / 1e6, S.rate_h_milli / 1000.0);   /* validated on set */
+    return g;
+}
+
 static uint32_t eff_guard(int slot)
 {
-    uint32_t g = S.tab->guard_misses;
-    if (S.cl[slot].warm_n < S.tail_min && !config_safe(slot) && S.warmup_guard < g) g = S.warmup_guard;
-    return g;
+    twig_guard_cfg_t g = guard_cfg(slot);
+    return twig_guard_effective(&S.cl[slot].guard, &g, config_safe(slot));
 }
 
 /* Call between tab_begin() and tab_end(). */
@@ -298,21 +309,24 @@ static uint32_t apply(int n, const int *f, const int64_t *v)
     tab_begin();
     for (int i = 0; i < n; i++) S.tab->flags[f[i]].value = v[i];
     S.tab->gen++;
-    for (int i = 0; i < TWIG_MAX_CLIENTS; i++) S.cl[i].warm_n = 0;
+    for (int i = 0; i < TWIG_MAX_CLIENTS; i++) twig_guard_new_table_gen(&S.cl[i].guard);
     publish_guards();
     tab_end();
     return S.tab->gen;
 }
 
-static int valid_name(const char *s)
+/* A non-empty [a-z0-9_.-] name that ends inside its field of `cap` bytes. */
+static int valid_name_in(const char *s, size_t cap)
 {
-    size_t n = strnlen(s, TWIG_KEY_MAX);
-    if (n == 0 || n >= TWIG_KEY_MAX) return 0;
+    size_t n = strnlen(s, cap);
+    if (n == 0 || n >= cap) return 0;
     for (size_t i = 0; i < n; i++)
         if (!(islower((unsigned char)s[i]) || isdigit((unsigned char)s[i]) ||
               s[i] == '_' || s[i] == '.' || s[i] == '-')) return 0;
     return 1;
 }
+
+static int valid_name(const char *s) { return valid_name_in(s, TWIG_KEY_MAX); }
 
 static void addr(char *buf, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void addr(char *buf, const char *fmt, ...)
@@ -340,7 +354,7 @@ static int decl_ok(const twig_decl_t *d, char *why)
             return 0;
         }
         for (int i = 0; i < d->nvariants; i++)
-            if (!valid_name(d->variants[i])) {
+            if (!valid_name_in(d->variants[i], TWIG_VNAME_MAX)) {
                 addr(why, "%s: variant name invalid", d->key); return 0;
             }
     }
@@ -673,7 +687,7 @@ static int guard_rollback(int slot, const twig_window_t *w, uint64_t now, const 
         ev("\"ev\":\"rollback\",\"app\":\"%s\",\"key\":\"%s\",\"from\":%" PRId64 ",\"to\":%" PRId64 ","
            "\"window_misses\":%u,\"window_cycles\":%u,\"misses_since_change\":%u,"
            "\"mode\":\"%s\",\"handler_prio\":%d",
-           c->app, fl->decl.key, fl->value, safe, w->misses, w->cycles, c->gen_misses, mode,
+           c->app, fl->decl.key, fl->value, safe, w->misses, w->cycles, c->guard.gen_misses, mode,
            handler_prio());
         trace_rollback(c->app, fl->decl.key, fl->value, safe, mode, w);
         if (fi == e->flag) hit_exp = 1;
@@ -693,6 +707,8 @@ static int guard_rollback(int slot, const twig_window_t *w, uint64_t now, const 
                    ? "guardrail: deadline miss while the treatment was in warm-up"
                    : strcmp(mode, "budget") == 0
                    ? "guardrail: treatment exhausted its deadline-miss budget"
+                   : strcmp(mode, "rate") == 0
+                   ? "guardrail: treatment misses deadlines more often than miss_rate_ppm allows"
                    : "guardrail: treatment breached deadline budget", now);
     }
     return n;
@@ -760,18 +776,11 @@ static int tail_update(int slot, const twig_window_t *w, uint64_t now)
     if (w->gen != c->tail_gen) {
         c->tail_gen = w->gen;
         c->tail_n = c->tail_head = c->tail_emit = 0;
-        c->gen_misses = 0;
-        memset(c->mring, 0, sizeof c->mring);
-        c->mhead = c->msum = 0;
     }
-    c->gen_misses += w->misses;
-    c->msum += w->misses - c->mring[c->mhead];          /* sliding miss budget */
-    c->mring[c->mhead] = w->misses;
-    c->mhead = (c->mhead + 1) % TAIL_N;
-    /* Windows cut short by a flag change or breach are not block maxima of
-     * the same size: keep them out of the fit. */
-    if (w->cycles < c->window_cycles) return 0;
-    if (w->gen == S.tab->gen && c->warm_n < UINT32_MAX && ++c->warm_n == S.tail_min) {
+    twig_guard_cfg_t gc = guard_cfg(slot);
+    unsigned o = twig_guard_observe(&c->guard, &gc, w->gen, S.tab->gen, w->misses, w->cycles);
+    if (!(o & TWIG_GUARD_FULL)) return 0;          /* short windows stay out of the fit */
+    if (o & TWIG_GUARD_WARM_END) {
         tab_begin();                      /* warm-up over: normal guard again */
         publish_guards();
         tab_end();
@@ -798,7 +807,7 @@ static int tail_update(int slot, const twig_window_t *w, uint64_t now)
            "\"independent\":%d,\"degenerate\":%d,\"model\":\"%s\",\"acts\":%d,\"misses_since_change\":%u",
            c->app, w->gen, g.n, g.mu, g.beta, c->budget_ns, g.p_exceed, g.p_exceed_lo, g.p_exceed * wph,
            g.pwcet_1e6, g.pwcet_1e9, g.runs_z, g.r1, g.xi, g.independent, g.degenerate,
-           twig_evt_status_name(g.status), act, c->gen_misses);
+           twig_evt_status_name(g.status), act, c->guard.gen_misses);
     }
     return act && guard_rollback(slot, w, now, "predictive");
 }
@@ -808,16 +817,19 @@ static void on_window(int slot, const twig_window_t *w, uint64_t now)
     client_t *c = &S.cl[slot];
     exp_t *e = &S.exp;
 
-    if (w->cycles == 0 || w->cycles > 10000000u || w->misses > w->cycles) {
+    if (w->cycles == 0 || w->cycles > 10000000u || w->misses > w->cycles ||
+        w->timed > w->cycles || w->late > w->timed || w->late > w->misses) {
         ev("\"ev\":\"window_invalid\",\"app\":\"%s\",\"id\":%u", c->app, w->id);
         return;
     }
     ev("\"ev\":\"window\",\"app\":\"%s\",\"id\":%u,\"gen\":%u,\"cycles\":%u,\"misses\":%u,"
        "\"mean_ns\":%" PRIu64 ",\"p99_ns\":%" PRIu64 ",\"max_ns\":%" PRIu64 ","
-       "\"metric_mean\":%.9g,\"breach\":%u,\"t_start\":%" PRIu64,
+       "\"metric_mean\":%.9g,\"breach\":%u,\"t_start\":%" PRIu64 ","
+       "\"timed\":%u,\"late\":%u,\"rel_max_ns\":%" PRIu64 ",\"resp_max_ns\":%" PRIu64,
        c->app, w->id, w->gen, w->cycles, w->misses, w->sum_ns / w->cycles,
        twig_hist_quantile_ns(w->hist, w->cycles, 0.99), w->max_ns,
-       w->metric_n ? w->metric_sum / w->metric_n : 0.0, w->breach, w->t_start_ns);
+       w->metric_n ? w->metric_sum / w->metric_n : 0.0, w->breach, w->t_start_ns,
+       w->timed, w->late, w->rel_max_ns, w->resp_max_ns);
 
     /* First window running the rolled-back generation: rollback complete. */
     if (c->rb_gen && w->gen == c->rb_gen) {
@@ -854,11 +866,10 @@ static void on_window(int slot, const twig_window_t *w, uint64_t now)
 
     if (tail_update(slot, w, now)) return;
 
-    uint32_t gm = S.tab->clients[slot].guard_misses;
-    if (w->breach || (gm && w->misses >= gm))
-        on_breach(slot, w, now, gm < S.tab->guard_misses ? "warmup" : "reactive");
-    else if (w->gen == c->tail_gen && c->msum >= S.miss_budget && !config_safe(slot))
-        on_breach(slot, w, now, "budget");
+    twig_guard_cfg_t gc = guard_cfg(slot);
+    twig_guard_mode_t mode = twig_guard_decide(&c->guard, &gc, S.tab->clients[slot].guard_misses,
+                                               (int)w->breach, w->misses, config_safe(slot));
+    if (mode != TWIG_GUARD_NONE) on_breach(slot, w, now, twig_guard_mode_name(mode));
 }
 
 static void drain(int slot, uint64_t now)
@@ -994,12 +1005,16 @@ static void do_command(rcvid_t rcvid, const twig_msg_cmd_t *m, const struct _msg
         if (m->hdr.type == TWIG_MSG_START) exp_start(&sp);
         break;
     }
-    case TWIG_MSG_ABORT:
+    case TWIG_MSG_ABORT: {
         if (S.exp.state != TWIG_EXP_RUNNING) { addr(r.reason, "no experiment running"); r.status = ESRCH; break; }
         /* A retried or delayed abort must not stop a different, newer
-         * experiment: when the caller names one, it has to be the current one. */
-        if (m->spec.id[0] && strncmp(m->spec.id, S.exp.spec.id, TWIG_KEY_MAX) != 0) {
-            addr(r.reason, "experiment '%s' is not the running one", esc(m->spec.id));
+         * experiment: when the caller names one, it has to be the current one.
+         * The id field need not end in a NUL, so it is copied with a bound
+         * before esc() reads it as a string. */
+        char id[TWIG_KEY_MAX + 1];
+        snprintf(id, sizeof id, "%.*s", TWIG_KEY_MAX, m->spec.id);
+        if (id[0] && strncmp(id, S.exp.spec.id, TWIG_KEY_MAX) != 0) {
+            addr(r.reason, "experiment '%s' is not the running one", esc(id));
             r.status = ESRCH;
             break;
         }
@@ -1011,6 +1026,7 @@ static void do_command(rcvid_t rcvid, const twig_msg_cmd_t *m, const struct _msg
             ev("\"ev\":\"abort\",\"id\":\"%s\",\"by_pid\":%d", S.exp.spec.id, info->pid);
         }
         break;
+    }
     case TWIG_MSG_CLEAR: {
         int f = find_flag(key);
         if (f < 0) { addr(r.reason, "unknown flag"); r.status = ENOENT; break; }
@@ -1043,7 +1059,13 @@ static void do_command(rcvid_t rcvid, const twig_msg_cmd_t *m, const struct _msg
             if (m->value < 1 || m->value > 100000) { addr(r.reason, "warmup_guard must be 1..100000"); r.status = EINVAL; break; }
             S.warmup_guard = (uint32_t)m->value;
             tab_begin(); publish_guards(); tab_end();
-        } else { addr(r.reason, "unknown parameter (guard_misses|tick_ms|tail_risk_ppm|tail_min_windows|tail_k_milli|warmup_guard|miss_budget)"); r.status = ENOENT; break; }
+        } else if (!strcmp(key, "miss_rate_ppm")) {
+            if (m->value < 0 || m->value >= 50000) { addr(r.reason, "miss_rate_ppm must be 0..49999 (0 = off)"); r.status = EINVAL; break; }
+            S.miss_rate_ppm = (uint32_t)m->value;
+        } else if (!strcmp(key, "rate_h_milli")) {
+            if (m->value < 1 || m->value > 999999) { addr(r.reason, "rate_h_milli must be 1..999999"); r.status = EINVAL; break; }
+            S.rate_h_milli = (uint32_t)m->value;
+        } else { addr(r.reason, "unknown parameter (guard_misses|tick_ms|tail_risk_ppm|tail_min_windows|tail_k_milli|warmup_guard|miss_budget|miss_rate_ppm|rate_h_milli)"); r.status = ENOENT; break; }
         ev("\"ev\":\"config\",\"key\":\"%s\",\"value\":%" PRId64 ",\"by_pid\":%d", key, m->value, info->pid);
         break;
     case TWIG_MSG_STATUS:
@@ -1055,14 +1077,80 @@ static void do_command(rcvid_t rcvid, const twig_msg_cmd_t *m, const struct _msg
 
 /* --------------------------------------------------------------- main ---- */
 
-static void on_signal(int sig) { (void)sig; S.stop = 1; }
-
 typedef union {
     struct _pulse        pulse;
     twig_hdr_t           hdr;
     twig_msg_register_t  reg;
     twig_msg_cmd_t       cmd;
 } twig_rxmsg_t;
+
+/* One received message or pulse, as MsgReceive() delivered it. Everything any
+ * local process can make twigd do passes through here, which is why the fuzz
+ * harness (target/fuzz/fuzz_twigd.c) drives exactly this function. */
+static void dispatch(rcvid_t rcvid, twig_rxmsg_t *msg, struct _msg_info *info, uint64_t now)
+{
+    if (rcvid == 0) {
+        int slot = msg->pulse.value.sival_int;
+        switch (msg->pulse.code) {
+        case _PULSE_CODE_DISCONNECT:
+            for (int i = 0; i < TWIG_MAX_CLIENTS; i++)
+                if (S.cl[i].active && S.cl[i].scoid == msg->pulse.scoid) client_down(i);
+            ConnectDetach(msg->pulse.scoid);
+            break;
+        case TWIG_PULSE_WINDOW:
+        case TWIG_PULSE_BREACH:
+            if (slot >= 0 && slot < TWIG_MAX_CLIENTS && S.cl[slot].active &&
+                S.cl[slot].scoid == msg->pulse.scoid)
+                drain(slot, now);
+            else {
+                /* Counted, not logged one by one: a flood of forged pulses
+                 * must not be able to fill the ledger's storage. */
+                S.pulses_rejected++;
+                S.last_rejected_scoid = msg->pulse.scoid;
+            }
+            break;
+        case TWIG_PULSE_TICK:
+            if (S.pulses_rejected) {
+                ev("\"ev\":\"pulse_rejected\",\"count\":%" PRIu64 ",\"last_scoid\":%d",
+                   S.pulses_rejected, S.last_rejected_scoid);
+                S.pulses_rejected = 0;
+            }
+            if (S.cmds_denied) {
+                ev("\"ev\":\"command_denied\",\"count\":%" PRIu64 ",\"last_pid\":%d,\"last_uid\":%ld",
+                   S.cmds_denied, S.last_denied_pid, S.last_denied_uid);
+                S.cmds_denied = 0;
+            }
+            for (int i = 0; i < TWIG_MAX_CLIENTS; i++) if (S.cl[i].active) drain(i, now);
+            exp_tick(now);
+            break;
+        default:
+            break;
+        }
+        return;
+    }
+    /* Shorter than its own header: its type would be whatever the previous
+     * message left in the receive buffer. */
+    if (info->msglen < (ssize_t)sizeof msg->hdr) { MsgError(rcvid, EBADMSG); return; }
+    if (msg->hdr.type == _IO_CONNECT) { MsgReply(rcvid, EOK, NULL, 0); return; }
+    if (msg->hdr.type > _IO_BASE && msg->hdr.type <= _IO_MAX) { MsgError(rcvid, ENOSYS); return; }
+    switch (msg->hdr.type) {
+    case TWIG_MSG_REGISTER:
+        if (info->msglen < (ssize_t)sizeof msg->reg) { MsgError(rcvid, EBADMSG); break; }
+        do_register(rcvid, &msg->reg, info);
+        break;
+    case TWIG_MSG_SET: case TWIG_MSG_VALIDATE: case TWIG_MSG_START:
+    case TWIG_MSG_ABORT: case TWIG_MSG_CLEAR: case TWIG_MSG_STATUS:
+    case TWIG_MSG_CONFIG:
+        if (info->msglen < (ssize_t)sizeof msg->cmd) { MsgError(rcvid, EBADMSG); break; }
+        do_command(rcvid, &msg->cmd, info);
+        break;
+    default:
+        MsgError(rcvid, ENOSYS);
+    }
+}
+
+static void on_signal(int sig) { (void)sig; S.stop = 1; }
+
 
 int main(int argc, char **argv)
 {
@@ -1075,6 +1163,8 @@ int main(int argc, char **argv)
     S.tail_k_milli = 1000;
     S.warmup_guard = 1;                  /* any miss while a new config warms up */
     S.miss_budget = 3;                   /* misses per 64 windows of a non-default config */
+    S.miss_rate_ppm = 1000;              /* 0.1 % of windows may have a miss (= tail_risk_ppm) */
+    S.rate_h_milli = 4500;               /* see docs/STATISTICAL_VALIDATION.md, rate layer */
     uint64_t tick_ms = 10;
     int opt;
     S.ctl_gid = -1;
@@ -1126,9 +1216,10 @@ int main(int argc, char **argv)
     ev("\"ev\":\"twigd_start\",\"version\":\"%s\",\"proto\":%u,\"platform\":\"%s\",\"name\":\"%s\",\"pid\":%d,"
        "\"cycles_per_sec\":%" PRIu64 ",\"guard_misses\":%u,\"tick_ms\":%" PRIu64 ","
        "\"tail_risk_ppm\":%u,\"tail_min_windows\":%u,\"tail_k_milli\":%u,\"warmup_guard\":%u,\"miss_budget\":%u,"
-       "\"euid\":%ld,\"ctl_gid\":%ld",
+       "\"miss_rate_ppm\":%u,\"rate_h_milli\":%u,\"euid\":%ld,\"ctl_gid\":%ld",
        TWIG_VERSION, TWIG_PROTO, TWIG_PLATFORM, S.name, getpid(), S.cps, S.default_guard, tick_ms,
-       S.tail_risk_ppm, S.tail_min, S.tail_k_milli, S.warmup_guard, S.miss_budget, (long)geteuid(), S.ctl_gid);
+       S.tail_risk_ppm, S.tail_min, S.tail_k_milli, S.warmup_guard, S.miss_budget,
+       S.miss_rate_ppm, S.rate_h_milli, (long)geteuid(), S.ctl_gid);
 
     twig_rxmsg_t msg;
     struct _msg_info info;
@@ -1141,61 +1232,7 @@ int main(int argc, char **argv)
             perror("twigd: MsgReceive");
             break;
         }
-        if (rcvid == 0) {
-            int slot = msg.pulse.value.sival_int;
-            switch (msg.pulse.code) {
-            case _PULSE_CODE_DISCONNECT:
-                for (int i = 0; i < TWIG_MAX_CLIENTS; i++)
-                    if (S.cl[i].active && S.cl[i].scoid == msg.pulse.scoid) client_down(i);
-                ConnectDetach(msg.pulse.scoid);
-                break;
-            case TWIG_PULSE_WINDOW:
-            case TWIG_PULSE_BREACH:
-                if (slot >= 0 && slot < TWIG_MAX_CLIENTS && S.cl[slot].active &&
-                    S.cl[slot].scoid == msg.pulse.scoid)
-                    drain(slot, now);
-                else {
-                    /* Counted, not logged one by one: a flood of forged pulses
-                     * must not be able to fill the ledger's storage. */
-                    S.pulses_rejected++;
-                    S.last_rejected_scoid = msg.pulse.scoid;
-                }
-                break;
-            case TWIG_PULSE_TICK:
-                if (S.pulses_rejected) {
-                    ev("\"ev\":\"pulse_rejected\",\"count\":%" PRIu64 ",\"last_scoid\":%d",
-                       S.pulses_rejected, S.last_rejected_scoid);
-                    S.pulses_rejected = 0;
-                }
-                if (S.cmds_denied) {
-                    ev("\"ev\":\"command_denied\",\"count\":%" PRIu64 ",\"last_pid\":%d,\"last_uid\":%ld",
-                       S.cmds_denied, S.last_denied_pid, S.last_denied_uid);
-                    S.cmds_denied = 0;
-                }
-                for (int i = 0; i < TWIG_MAX_CLIENTS; i++) if (S.cl[i].active) drain(i, now);
-                exp_tick(now);
-                break;
-            default:
-                break;
-            }
-            continue;
-        }
-        if (msg.hdr.type == _IO_CONNECT) { MsgReply(rcvid, EOK, NULL, 0); continue; }
-        if (msg.hdr.type > _IO_BASE && msg.hdr.type <= _IO_MAX) { MsgError(rcvid, ENOSYS); continue; }
-        switch (msg.hdr.type) {
-        case TWIG_MSG_REGISTER:
-            if (info.msglen < (ssize_t)sizeof msg.reg) { MsgError(rcvid, EBADMSG); break; }
-            do_register(rcvid, &msg.reg, &info);
-            break;
-        case TWIG_MSG_SET: case TWIG_MSG_VALIDATE: case TWIG_MSG_START:
-        case TWIG_MSG_ABORT: case TWIG_MSG_CLEAR: case TWIG_MSG_STATUS:
-        case TWIG_MSG_CONFIG:
-            if (info.msglen < (ssize_t)sizeof msg.cmd) { MsgError(rcvid, EBADMSG); break; }
-            do_command(rcvid, &msg.cmd, &info);
-            break;
-        default:
-            MsgError(rcvid, ENOSYS);
-        }
+        dispatch(rcvid, &msg, &info, now);
     }
 
     ev("\"ev\":\"twigd_stop\"");

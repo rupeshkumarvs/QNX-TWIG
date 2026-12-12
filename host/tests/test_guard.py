@@ -61,3 +61,14 @@ def test_agents_md_names_only_commands_that_exist():
         text = f.read()
     for script in ("scripts/guard.py", "scripts/repomap.py", "scripts/flightdeck-check.sh", "scripts/ui-exchange-check.sh"):
         assert script in text and os.path.exists(os.path.join(ROOT, script)), script
+
+
+def test_repo_map_lists_the_target_sources():
+    """The map is where a reader starts, so every C source and build file of the target must be on it, nested ones
+    included (it once listed target/src/, which does not exist, so no target code was on it at all)."""
+    import repomap
+    fs = guard.files(ROOT)
+    text = repomap.build(ROOT, [f for f in fs if f != "docs/REPO_MAP.md"])
+    srcs = [f for f in fs if f.startswith("target/") and f.endswith((".c", ".h", "Makefile"))]
+    assert "target/twigd/twigd.c" in srcs and "target/fuzz/fuzz_twigd.c" in srcs
+    assert [f for f in srcs if f"`{f[len('target/'):]}`" not in text] == []

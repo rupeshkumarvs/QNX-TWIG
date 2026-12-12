@@ -46,7 +46,9 @@
    - The chain proves internal consistency up to a head.
    - Neither proves the publisher is honest. The only authenticity signal is the transport's
      attestation: GitHub reports the gist owner's account.
-   - With no stdlib Ed25519, there are no signatures. This is stated in the UI and the docs.
+   - Signatures: `host/twig/sshsig.py` verifies `ssh-keygen -Y sign` (Ed25519) with the standard library;
+     `twig gate` checks ledger signatures (TG013) and `twig sig verify` checks any file, a capsule included.
+     Capsule import in the Exchange does not check signatures yet; EXCHANGE.md and the README say so.
 5. **Equivocation detection.** Disclosed lines are indexed by `(chain root, seq) → h`. Two capsules from
    the same ledger that disagree at the same seq are flagged as conflicting.
 6. **Trust is recipient-local.** Lifecycle: `IMPORTED → INSPECTED → COMPATIBILITY_CHECKED → REPRODUCED →

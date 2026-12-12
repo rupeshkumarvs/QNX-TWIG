@@ -1,4 +1,4 @@
-"""Tiny BM25 retrieval over the curated knowledge notes in host/kb/.
+"""Tiny BM25 retrieval over the curated knowledge notes in host/twig/data/kb/.
 
 Each `## id: Title` section is one chunk with a `Source:` line. Tokens keep
 identifiers such as MsgSendPulse or _PULSE_CODE_DISCONNECT intact (and also
@@ -12,7 +12,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
-KB_DIR = os.path.join(os.path.dirname(__file__), "..", "kb")
+KB_DIR = os.path.join(os.path.dirname(__file__), "data", "kb")
 _STOP = set("a an and are as at be by for from how i in is it of on or the to what when which with "
             "do does can should my our we you your this that".split())
 

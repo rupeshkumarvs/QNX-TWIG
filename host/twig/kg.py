@@ -187,6 +187,8 @@ class KG:
     def neighbourhood(self, eid: str, depth: int = 2, scope=None, limit: int = 60) -> list[dict]:
         seen, frontier, out = {eid}, [eid], []
         for _ in range(depth):
+            if not frontier:
+                break
             nxt = []
             for e in frontier:
                 rows = self.current(e, scope=scope) + [r for r in self.s.q(

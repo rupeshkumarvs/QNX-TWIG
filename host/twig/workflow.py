@@ -517,6 +517,8 @@ class Engine:
         if not ap:
             raise KeyError(aid)
         run = self.run(ap["run_id"])
+        if run["scope"] not in user.get("scopes", ()):
+            raise PermissionError("not in your scopes")
         if self.sys.identity.policy.get("four_eyes") and ok and run["created_by"] == user["id"]:
             raise PermissionError("four-eyes policy: the requester cannot approve their own run")
         n = self.s.x("UPDATE approvals SET state=?, decided_by=?, reason=?, decided=? WHERE id=? AND state='pending'",
@@ -539,6 +541,11 @@ class Engine:
         return self.run(ap["run_id"])
 
     def cancel(self, rid: str, user: dict) -> dict:
+        r = self.s.one("SELECT scope FROM runs WHERE id=?", (rid,))
+        if not r:
+            raise KeyError(rid)
+        if r["scope"] not in user.get("scopes", ()):
+            raise PermissionError("not in your scopes")
         n = self.s.x("UPDATE steps SET state='cancelled', ended=? WHERE run_id=? AND state IN "
                      "('pending','waiting_approval','standby')", (time.time(), rid))
         self.s.x("UPDATE approvals SET state='cancelled' WHERE run_id=? AND state='pending'", (rid,))
