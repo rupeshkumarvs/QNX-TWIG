@@ -1,4 +1,4 @@
-# QNX-Twig
+# QNX-Twig A/B testing
 
 > **The one feature:** `twig explain` tells you why a real-time deadline was missed (from the QNX kernel trace, with evidence references) and which change removes the miss (checked in a model that must first reproduce the miss). One result, six formats: text, Markdown, JSON, HTML, SARIF, JUnit. See [docs/EXPLAIN.md](docs/EXPLAIN.md).
 > **Voice agent:** `twig voice` and the console Voice view: speech in, the same assistant, speech out, from open Hugging Face models (Whisper in ~99 languages, Piper voices in ~40). See [docs/VOICE.md](docs/VOICE.md).
